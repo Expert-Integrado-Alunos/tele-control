@@ -1,10 +1,10 @@
 {
   "repo": "tele-control",
-  "versao": "2026-11-17-b380aba",
+  "versao": "2026-11-30-143992d",
   "fonte": "tele-control",
   "fonte_ref": "main",
-  "fonte_sha": "b380abac46f70ddb0dc276fb418bd0015952557f",
-  "publicado_em": "2026-11-17T23:47:55.136Z",
+  "fonte_sha": "143992db939b98b333e659cbe7b8722ebb0424fb",
+  "publicado_em": "2026-11-30T22:40:13.300Z",
   "arquivos": 136,
   "publicador": "expert-integrado-publicador"
 }

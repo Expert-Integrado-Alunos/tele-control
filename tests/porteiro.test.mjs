@@ -5640,6 +5640,33 @@ test('F4f 3. registro certo mas ja com transcript (conversa antiga) nunca recebe
   assert.equal(h.entregas[1].sessionId, 'N1');
 });
 
+// 28/11/2026 (caso real): o aviso da organizacao faz o claude gravar o transcript ja na abertura, sem mensagem nenhuma.
+test('F4f 3b. transcript so com linhas de abertura (titulo, modo, anexos, aviso da organizacao) e sessao nova: recebe; com uma mensagem, conversa antiga', async () => {
+  const abertura = (sid) => [
+    custom(NOME_SESSAO), { type: 'agent-name', agentName: NOME_SESSAO, sessionId: sid }, { type: 'mode', mode: 'normal', sessionId: sid },
+    { type: 'permission-mode', permissionMode: 'auto', sessionId: sid }, { type: 'session-owner', sessionId: sid },
+    { type: 'attachment', attachment: { type: 'skill_listing' }, sessionId: sid },
+    { type: 'system', subtype: 'informational', content: 'Your organization may apply global configuration to Claude Code.', sessionId: sid },
+  ];
+  const h = montarEscondida();
+  await pedirEscondida(h);
+  h.t += 2000;
+  sessaoEscondida(h, { sessionId: 'V1', startedAt: h.t + 5000 });
+  transcript(h, 'V1', [...abertura('V1'), { type: 'user', message: { role: 'user', content: 'oi' } }], 'c--projetos-sessoes-wpp');
+  await h.p.passoSessoes();
+  h.t += 10 * 1000;
+  await h.p.passoSessoes();
+  assert.equal(h.entregas.length, 1, 'com mensagem = conversa antiga, nao vale');
+  sessaoEscondida(h, { sessionId: 'N1' });
+  const arq = transcript(h, 'N1', abertura('N1'), 'c--projetos-sessoes-wpp');
+  fs.appendFileSync(arq, '{"type":"attach'); // linha que o claude ainda esta gravando
+  await h.p.passoSessoes();
+  h.t += 10 * 1000;
+  await h.p.passoSessoes();
+  assert.equal(h.entregas.length, 2);
+  assert.equal(h.entregas[1].sessionId, 'N1');
+});
+
 test('F4f 4. sessao com o nome certo que ja estava viva na pasta antes do pedido (antes) nunca vira a nova', async () => {
   const h = montarEscondida();
   sessaoEscondida(h, { sessionId: 'Velha' });

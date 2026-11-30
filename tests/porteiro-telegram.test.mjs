@@ -5506,3 +5506,92 @@ test('T27 3. na rua, aviso que precisa dele + parou de continuacao sem precisar 
   await p.p.passoEventos();
   assert.equal(chamado(p, 'S1').versao.estado, 'aviso');
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// 429 na leitura (13/11/2026, 22:12-22:15 BRT: o getUpdates devolveu "Too Many Requests: retry after 5" e a leitura do
+// chat ficou ~3 min parada; acontece por volta das 22:12 em varias noites, sem nada saindo do porteiro nesse minuto).
+// O retry_after vale ENTRE as esperas (nenhuma leitura antes dele, mesmo quando a volta acaba antes), cada 429 com
+// espera maior loga quanto o Telegram pediu, a volta loga quanto tempo ficou parado e o que falhou (409 sozinho nao:
+// e a espiada do verificar, de proposito) e a pausa de 2 min ou mais avisa pelo portao, com a volta tambem.
+
+const err429 = (s) => Object.assign(new Error(`getUpdates: Too Many Requests: retry after ${s}`), { esperarS: s, codigo: 429 });
+const err502 = () => Object.assign(new Error('getUpdates: Bad Gateway'), { codigo: 502 });
+const RE_LIMITE = /Telegram: limite de pedidos do Telegram na leitura \(429\): pediu (\d+) s de espera$/;
+const RE_VOLTOU = /Telegram: leitura voltou depois de /;
+function leitura429(h, s) {
+  h.tg.lerReal ??= h.tg.lerAtualizacoes;
+  h.tg.lerAtualizacoes = async (args) => {
+    h.tg.chamadas.push({ metodo: 'lerAtualizacoes', args: { ...args } });
+    throw err429(s);
+  };
+}
+const PAUSA_TG = {
+  segurou: (h, s) => `O Telegram está segurando a leitura do bot desde ${h}: é o limite de pedidos do próprio Telegram, que pediu ${s} s de espera. Pelo Telegram nada chega nas abas até liberar; no PC tudo segue normal.`,
+  liberou: (h, min) => `O Telegram liberou a leitura do bot às ${h}, depois de ${min} min parado. O que você mandou nesse meio chega agora.`,
+};
+
+test('429 1. o retry_after vale entre as esperas: nenhuma leitura antes dele, mesmo quando a espera da volta acaba antes', async () => {
+  const h = montar();
+  ligarTg(h);
+  const t0 = h.t;
+  let lidaEm = null;
+  h.tg.lotes.push(err429(40), () => { lidaEm = h.t; return []; });
+  await h.p.esperarTelegram(15000);
+  assert.equal(h.tg.de('lerAtualizacoes').length, 1);
+  await h.p.esperarTelegram(15000);
+  assert.equal(h.t - t0, 30000);
+  assert.equal(h.tg.de('lerAtualizacoes').length, 1, 't0 + 30 s: nenhuma leitura nova (o Telegram pediu 40 s)');
+  await h.p.esperarTelegram(15000);
+  assert.equal(lidaEm, t0 + 40000, 'le de novo quando o retry_after acaba, nem antes nem depois');
+});
+
+test('429 2. log: 429 com espera maior diz quanto o Telegram pediu (sem a linha generica); a volta diz quanto ficou parado e o que falhou; so 409 = sem linha de volta', async () => {
+  const h = montar();
+  ligarTg(h);
+  h.tg.lotes.push(err429(5), err429(5), err502(), err429(9));
+  await h.p.esperarTelegram(60000);
+  const l = logs(h);
+  assert.deepEqual(l.map((x) => x.match(RE_LIMITE)?.[1]).filter(Boolean), ['5', '9'], 'o 2o 429 de 5 s nao repete a linha');
+  assert.equal(l.filter((x) => /Telegram: leitura falhou/.test(x)).length, 0, '429 na frente: a linha generica nao sai');
+  const volta = l.filter((x) => RE_VOLTOU.test(x));
+  assert.equal(volta.length, 1);
+  // 429 (5 s) + 429 (5 s) + 502 (5 s) + 429 (9 s) = a leitura que deu certo comecou 24 s depois da 1a falha
+  assert.match(volta[0], /Telegram: leitura voltou depois de 24 s parada \(4 falhas: 429 x3, 502 x1; maior espera pedida 9 s\)$/);
+  assert.equal(estado(h).tg.saude.leituraFalhaDesde, null);
+
+  const h2 = montar();
+  ligarTg(h2);
+  const conflito = () => Object.assign(new Error('getUpdates: Conflict: terminated by other getUpdates request'), { conflito: true });
+  h2.tg.lotes.push(conflito(), conflito());
+  await h2.p.esperarTelegram(30000);
+  assert.equal(logs(h2).filter((x) => RE_VOLTOU.test(x)).length, 0, '409 sozinho (a espiada do verificar) nao loga a volta');
+});
+
+test('429 3. leitura parada por 429 ha 2 min = 1 aviso pelo portao (hora e espera pedida); a volta = 1 aviso; parada curta = nada', async () => {
+  const h = comPortao();
+  ligarTg(h);
+  const t0 = h.t;
+  leitura429(h, 5);
+  for (let m = 0; m <= 1; m++) await minutoTg(h, t0, m);
+  assert.deepEqual(avisosPortao(h), [], '1 min parado: nada');
+  await minutoTg(h, t0, 2);
+  assert.deepEqual(avisosPortao(h), [PAUSA_TG.segurou('12:00', 5)], '2 min: 1 aviso');
+  await minutoTg(h, t0, 3);
+  assert.equal(avisosPortao(h).length, 1, 'sem repetir');
+  leituraTg(h, 'ok');
+  await minutoTg(h, t0, 4);
+  assert.deepEqual(avisosPortao(h).slice(1), [PAUSA_TG.liberou('12:04', 4)]);
+  for (let m = 5; m <= 8; m++) await minutoTg(h, t0, m);
+  assert.equal(avisosPortao(h).length, 2, 'depois da volta, nada');
+
+  const h2 = comPortao();
+  ligarTg(h2);
+  const t2 = h2.t;
+  leitura429(h2, 5);
+  await minutoTg(h2, t2, 0);
+  await minutoTg(h2, t2, 1);
+  leituraTg(h2, 'ok');
+  await minutoTg(h2, t2, 2);
+  for (let m = 3; m <= 5; m++) await minutoTg(h2, t2, m);
+  assert.deepEqual(avisosPortao(h2), [], 'parada de 1 min: nem aviso nem volta');
+});

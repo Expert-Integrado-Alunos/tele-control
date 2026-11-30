@@ -345,6 +345,7 @@ const TG_LEITURA_MAX_S = 25; // getUpdates longo: no maximo isso por vez (toque 
 const TG_LEITURA_VOZ_S = 2; // T17: com resposta em voz pendente a leitura e curta (a voz sai ate ~2 s depois de pronta, nao na volta seguinte)
 const TG_ERRO_ESPERA_MS = 5 * 1000; // leitura com erro (fora 429): espera isso
 const TG_CONFLITO_LOG_MS = 10 * MIN; // 409 (outro leitor): no maximo 1 linha de log nesse intervalo
+const TG_PAUSA_AVISO_MS = 2 * MIN; // 429 na leitura: parada por limite do Telegram ha isso = aviso pelo portao (e a volta)
 const TG_MAX_VISTOS = 300;
 // T4a (PLANO-TELEGRAM.md "### T4"): audio e anexos do Telegram
 const TG_ANEXOS_DIR = 'anexos'; // <estadoDir>/anexos: o que o dono mandou pelo Telegram, baixado no PC
@@ -630,6 +631,22 @@ const SAUDE_EFEITO_TG = {
 const SAUDE_CONFLITO_TG = 'Outro programa está lendo o bot: feche o outro. ';
 const efeitoSaudeTg = (motivo, conflito) =>
   `${conflito === true && (motivo === 'leitura' || motivo === 'ambos') ? SAUDE_CONFLITO_TG : ''}${SAUDE_EFEITO_TG[motivo]}`;
+// 429 na leitura (13/11/2026, 22:12-22:15: o Telegram segurou o getUpdates ~3 min com "retry after 5"). Sai pelo
+// portao de avisos, nunca pelo proprio bot (e ele que esta parado).
+export const FRASES_PAUSA_TG = {
+  segurou: (hora, s) =>
+    `O Telegram está segurando a leitura do bot desde ${hora}: é o limite de pedidos do próprio Telegram, que pediu ${s} s de espera. Pelo Telegram nada chega nas abas até liberar; no PC tudo segue normal.`,
+  liberou: (hora, min) => `O Telegram liberou a leitura do bot às ${hora}, depois de ${min} min parado. O que você mandou nesse meio chega agora.`,
+};
+
+// 429 na leitura: o tipo da falha no resumo da volta (429, 409, o codigo da API ou do HTTP, ou rede = sem resposta).
+function tipoFalhaTg(err) {
+  if (Number(err?.esperarS) > 0) return '429';
+  if (err?.conflito === true) return '409';
+  const c = Number(err?.codigo);
+  return Number.isFinite(c) && c >= 400 ? String(c) : 'rede';
+}
+
 export const FRASES_SAUDE_TG = {
   quebrou: (motivo, hora, conflito = false) =>
     `O porteiro do Telegram não consegue ${SAUDE_ACAO_TG[motivo]} desde ${hora}. ${efeitoSaudeTg(motivo, conflito)}`,
@@ -1955,6 +1972,12 @@ export function criarPorteiro({
   // T4b: a ULTIMA falha de leitura do Telegram foi 409 (a frase do aviso ganha "Outro programa está lendo"); sucesso zera.
   // So em memoria: campo novo no e.tg.saude some no proximo carregar (o completarSaude do canal so guarda os que existem).
   let leituraTg409 = false;
+  // 429 na leitura (13/11/2026; so em memoria): leituraPausaAteMs = nenhum getUpdates antes disso (o retry_after do
+  // Telegram vale entre as esperas, nao so dentro de uma); falhasLeituraTg = as falhas desde o ultimo sucesso {desdeMs, n,
+  // tipos, maiorEsperaS, so409, avisado}; pausaTgVoltou = {ms, durMs} da volta a avisar (so de pausa que foi avisada).
+  let leituraPausaAteMs = 0;
+  let falhasLeituraTg = null;
+  let pausaTgVoltou = null;
   const cacheTitulos = new Map();
   // T42 (so em memoria): sessionId da escondida -> {caminho (o transcript), bytes (ate onde ja leu), st (os lembretes
   // lidos: lembretesVazios)}
@@ -3067,6 +3090,32 @@ export function criarPorteiro({
     return null;
   }
 
+  // 28/11/2026 (caso real, tg-u341996203): com o aviso da organizacao ("Your organization may apply global
+  // configuration...") o claude grava o transcript JA NA ABERTURA, so com linhas de abertura (o titulo do -n, o modo,
+  // os anexos, o aviso do sistema) e sem nenhuma mensagem. Esse transcript e de sessao nova, nunca de conversa antiga:
+  // conversa antiga = qualquer linha fora da abertura (user, assistant, ai-title, last-prompt...) ou arquivo grande.
+  // Linha cortada no fim (o claude ainda gravando) fica pra volta seguinte; na duvida (erro de leitura), conversa antiga.
+  const TIPOS_DE_ABERTURA = new Set(['custom-title', 'agent-name', 'mode', 'permission-mode', 'session-owner', 'attachment', 'system']);
+  const TETO_ABERTURA_BYTES = 256 * 1024;
+  function temConversa(sessionId) {
+    const arq = acharTranscript(sessionId);
+    if (!arq) return false;
+    let txt;
+    try {
+      if (fs.statSync(arq).size > TETO_ABERTURA_BYTES) return true;
+      txt = fs.readFileSync(arq, 'utf8');
+    } catch { return true; }
+    const linhas = txt.split('\n');
+    linhas.pop(); // '' depois do ultimo \n, ou a linha que o claude ainda esta gravando
+    for (const linha of linhas) {
+      if (!linha.trim()) continue;
+      let o;
+      try { o = JSON.parse(linha); } catch { return true; }
+      if (!o || typeof o !== 'object' || !TIPOS_DE_ABERTURA.has(o.type)) return true;
+    }
+    return false;
+  }
+
   // tituloDe() sobre o transcript INTEIRO, lendo so os bytes novos a cada passo: o cache guarda o ultimo custom-title
   // e o ultimo ai-title validos (os unicos que tituloDe usaria) e ate onde o arquivo ja foi lido.
   function resolverTitulo(sessionId, registro) {
@@ -3774,6 +3823,23 @@ export function criarPorteiro({
     if (s.voltouPendente && (await avisarSaude(FRASES_SAUDE_TG.voltou(horaBRT(s.voltouPendente))))) s.voltouPendente = null;
   }
 
+  // 429 na leitura (13/11/2026): a leitura parada por limite do Telegram ha TG_PAUSA_AVISO_MS ou mais = 1 aviso pelo
+  // portao (hora da 1a falha e a maior espera pedida); a volta de uma pausa avisada = 1 aviso. A queda de 10 min (T4b)
+  // segue com o aviso dela; com ela no ar, a volta e do T4b. Portao que recusa = tenta no proximo passo. Travado: nada.
+  async function avisarPausaTgPendente(e) {
+    if (e.trava) return;
+    const f = falhasLeituraTg;
+    if (f && !f.avisado && f.tipos['429'] && agora() - f.desdeMs >= TG_PAUSA_AVISO_MS) {
+      if (await avisarSaude(FRASES_PAUSA_TG.segurou(horaBRT(iso(f.desdeMs)), f.maiorEsperaS))) {
+        f.avisado = true;
+        log('Telegram: aviso da pausa do Telegram na leitura saiu pelo portao');
+      }
+      return;
+    }
+    const v = pausaTgVoltou;
+    if (v && (await avisarSaude(FRASES_PAUSA_TG.liberou(horaBRT(iso(v.ms)), Math.max(1, Math.round(v.durMs / MIN)))))) pausaTgVoltou = null;
+  }
+
   // T4b (PLANO-TELEGRAM "Desenho aprovado" item 9): a renovacao do modo rua (passoMinuto e "to na rua") olha a saude do
   // canal PRINCIPAL. Principal telegram (so existe com o canal) = e.tg.saude; whatsapp = e.saude, como no F3.11.
   const principalQuebrado = (e) => (principal === 'telegram' ? e.tg?.saude?.quebrado === true : e.saude.quebrado);
@@ -4123,6 +4189,7 @@ export function criarPorteiro({
     }
     if (!semWpp) await avisarSaudePendente(e, agoraMs); // F3.11: Telegram, nunca o grupo (A2b: nem a queda velha do disco)
     if (canal) await avisarSaudeTgPendente(e, agoraMs); // T4b: pelo portao, nunca pelo proprio bot
+    if (canal) await avisarPausaTgPendente(e); // 429 na leitura: pausa de 2 min ou mais (e a volta), pelo portao
     vigiarGuardiao(agoraMs); // T34: com ou sem trava (nada sai pro dono)
     salvar(e);
   }
@@ -4963,7 +5030,7 @@ export function criarPorteiro({
       const cand = vivas
         .filter((s) => dessaEspera(s) && mesmaPasta(s.registro.cwd, x.pasta)
           && !x.antes.includes(s.sessionId) && !tomadas.some((t) => t.sessionId === s.sessionId) && !copias.has(s.sessionId)
-          && !acharTranscript(s.sessionId)) // ja tem transcript = conversa antiga religada pela janela, nunca a nova
+          && !temConversa(s.sessionId)) // ja tem conversa no transcript = conversa antiga religada pela janela, nunca a nova
         .reduce((a, s) => (a === null || inicioDoRegistro(s) > inicioDoRegistro(a) ? s : a), null);
       const visto = cand && x.candidato?.sessionId === cand.sessionId ? msDeIso(x.candidato.vistoEm) : NaN;
       if (!cand) x.candidato = null;
@@ -9014,22 +9081,46 @@ export function criarPorteiro({
   // Leitura do Telegram deu certo (err = null) ou falhou: marca e.tg.saude (a T4b avisa por ela). 409 (outro leitor) =
   // log no maximo 1 a cada 10 min; outra falha loga so a 1a desde o ultimo sucesso. T4b: guarda em memoria se a ultima
   // falha foi 409 (leituraTg409); sucesso zera.
-  function marcarLeituraTg(e, err) {
+  // 429 na leitura (13/11/2026): o 429 loga quanto o Telegram pediu (o 1o e cada espera maior; no lugar da linha
+  // generica) e a volta loga quanto ficou parado e o que falhou, com a hora do inicio da leitura que deu certo
+  // (`inicioMs`: o long poll nao e tempo parado). So 409 = sem linha de volta (a espiada do verificar, de proposito).
+  function marcarLeituraTg(e, err, inicioMs) {
     const s = e.tg.saude;
     const agoraMs = agora();
     if (!err) {
       s.leituraOkEm = iso(agoraMs);
       s.leituraFalhaDesde = null;
       leituraTg409 = false;
+      const f = falhasLeituraTg;
+      falhasLeituraTg = null;
+      if (f && !f.so409) {
+        const voltouMs = Number.isFinite(inicioMs) ? inicioMs : agoraMs;
+        const durMs = Math.max(0, voltouMs - f.desdeMs);
+        const tipos = Object.entries(f.tipos).map(([k, n]) => `${k} x${n}`).join(', ');
+        const maior = f.maiorEsperaS > 0 ? `; maior espera pedida ${f.maiorEsperaS} s` : '';
+        log(`Telegram: leitura voltou depois de ${Math.round(durMs / 1000)} s parada (${f.n} ${f.n === 1 ? 'falha' : 'falhas'}: ${tipos}${maior})`);
+        if (f.avisado && !s.quebrado) pausaTgVoltou = { ms: voltouMs, durMs }; // com a queda do T4b, a volta e dela
+      }
       return;
     }
     leituraTg409 = err.conflito === true;
     const primeira = !Number.isFinite(msDeIso(s.leituraFalhaDesde));
     if (primeira) s.leituraFalhaDesde = iso(agoraMs);
+    const f = (falhasLeituraTg ??= { desdeMs: msDeIso(s.leituraFalhaDesde), n: 0, tipos: {}, maiorEsperaS: 0, so409: true, avisado: false });
+    const tipo = tipoFalhaTg(err);
+    f.n += 1;
+    f.tipos[tipo] = (f.tipos[tipo] || 0) + 1;
+    if (tipo !== '409') f.so409 = false;
+    const esperaS = Number(err.esperarS);
     if (err.conflito === true) {
       if (!(agoraMs - conflitoLogadoEm < TG_CONFLITO_LOG_MS)) {
         conflitoLogadoEm = agoraMs;
         log('Telegram: outro programa esta lendo o bot (409)');
+      }
+    } else if (Number.isFinite(esperaS) && esperaS > 0) {
+      if (esperaS > f.maiorEsperaS) {
+        f.maiorEsperaS = esperaS;
+        log(`Telegram: limite de pedidos do Telegram na leitura (429): pediu ${esperaS} s de espera`);
       }
     } else if (primeira) {
       log(`Telegram: leitura falhou (${erroTg(err)})`);
@@ -9088,7 +9179,14 @@ export function criarPorteiro({
           await esperar(resto);
           break;
         }
+        // 429 na leitura (13/11/2026): o retry_after vale entre as esperas: nenhum getUpdates antes dele
+        const pausa = leituraPausaAteMs - agora();
+        if (pausa > 0) {
+          await esperar(pausa);
+          continue;
+        }
         let lista;
+        const inicioLeitura = agora();
         try {
           lista = await tg.lerAtualizacoes(inicial
             ? { offset: -1, esperaS: 0 }
@@ -9099,11 +9197,12 @@ export function criarPorteiro({
           marcarLeituraTg(e, err);
           salvar(e);
           const s = Number(err?.esperarS);
+          if (Number.isFinite(s) && s > 0) leituraPausaAteMs = agora() + s * 1000;
           await esperar(Number.isFinite(s) && s > 0 ? s * 1000 : TG_ERRO_ESPERA_MS);
           continue;
         }
         e = carregar(); // a leitura pode ter esperado ate 25 s: o que mudou no disco nesse meio vale
-        marcarLeituraTg(e, null);
+        marcarLeituraTg(e, null, inicioLeitura);
         if (inicial) {
           // 1a leitura da vida: nunca trata o que veio antes (igual ao cursor do WhatsApp)
           const ids = lista.map((x) => x?.update_id).filter(Number.isSafeInteger);

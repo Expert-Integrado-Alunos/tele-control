@@ -225,12 +225,14 @@ describe('3. lerAtualizacoes', () => {
     const lento = await pegar([erro(429, 'Too Many Requests: retry after 9', { parameters: { retry_after: 9 } })]);
     assert.equal(lento.esperarS, 9);
     assert.equal(lento.conflito, undefined);
+    assert.equal(lento.codigo, 429, '429 na leitura (13/11/2026): o codigo vai no erro (resumo da volta)');
 
     const rede = await pegar([new Error(`request to ${BASE}getUpdates failed, reason: ETIMEDOUT`)]);
     assert.ok(rede instanceof Error);
     assert.ok(!rede.message.includes(TOKEN));
     assert.match(rede.message, /ETIMEDOUT/);
     assert.equal(rede.conflito, undefined);
+    assert.equal(rede.codigo, 0, 'rede = codigo 0');
 
     assert.ok((await pegar([res('nao e json', 200)])) instanceof Error);
     assert.ok((await pegar([ok({ nao: 'e lista' })])) instanceof Error);

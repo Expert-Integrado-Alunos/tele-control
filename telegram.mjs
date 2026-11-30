@@ -396,6 +396,7 @@ export function criarTelegram({ token, chatId, fetch = globalThis.fetch, dormir 
     const err = new Error(r.ok ? 'getUpdates: resposta sem lista' : r.erro);
     if (!r.ok && (r.http === 409 || r.codigo === 409)) err.conflito = true;
     if (!r.ok && r.esperarS != null) err.esperarS = r.esperarS;
+    if (!r.ok) err.codigo = r.codigo; // 429 na leitura (13/11/2026): o tipo da falha no resumo da volta (0 = rede)
     throw err;
   }
 
