@@ -198,6 +198,16 @@ test('A4a 5. lib/formato.mjs: nasce em Brasilia (FUSO_PADRAO); definirFuso troca
   assert.deepEqual([formato.horaBRT('x'), formato.diaBRT('x')], ['??:??', '??/??'], 'o invalido segue igual');
 });
 
+test('T45 P1. lib/formato.mjs: horaSegBRT acompanha o definirFuso (Manaus = UTC-4) e volta com o fuso de antes', () => {
+  const t = '2026-12-06T14:14:52.000Z';
+  assert.equal(formato.horaSegBRT(t), '11:14:52', 'Brasilia');
+  comFuso('America/Manaus', (ok) => {
+    assert.equal(ok, true);
+    assert.equal(formato.horaSegBRT(t), '10:14:52');
+  });
+  assert.equal(formato.horaSegBRT(t), '11:14:52', 'devolvido');
+});
+
 test('A4a 6. abas.mjs: a "ultima mensagem" das Fechadas no fuso em uso (dia e hora do lib/formato.mjs); hora que nao e numero valido = "??/?? às ??:??", sem lancar', () => {
   const linha = (ultimaEm) => abas.textoFechadas([{ sessionId: 'A', titulo: 'Aba A', cwd: 'c:\\projetos\\x', entrypoint: 'cli', ultimaEm }]);
   assert.match(linha(T), /última mensagem 14\/10 às 17:00\)$/);

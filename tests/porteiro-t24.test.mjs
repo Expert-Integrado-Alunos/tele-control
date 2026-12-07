@@ -107,7 +107,8 @@ function dubleTg(h) {
   return tg;
 }
 
-function montar() {
+// T48: `lerUsoClaude` = repassado ao criarPorteiro so quando vem (o padrao e nao passar)
+function montar({ lerUsoClaude } = {}) {
   const raiz = pastaTemp('porteiro-t24-');
   const env = {
     SESSOES_WPP_DIR: path.join(raiz, 'estado'),
@@ -134,6 +135,7 @@ function montar() {
     wpp, numeroDono: NUMERO_DONO, mensageiro, ocioso: async () => h.idle, agora: () => h.t, env, abrirCentral: () => {},
     rand: randFixo(), dormir: async (ms) => { h.t += ms; }, central: CENTRAL_TESTE, raizesSessao: RAIZES_TESTE,
     tg: h.tg, identTg: { chatId: DONO, botId: BOT },
+    ...(lerUsoClaude !== undefined ? { lerUsoClaude } : {}),
   });
   h.p = comBomba(h.cru);
   h.t += 1000; // mensagens dos testes nascem depois do cursor inicial
@@ -643,4 +645,68 @@ test('T24 12. pendencias no teto: a linha do Aguardando leva os nomes que cabem 
   assert.match(ultima, /^Aguardando \(40\): Aba com um nome bem comprido 20, Aba com um nome bem comprido 21, .+ \(e mais \d+\)\.$/);
   assert.ok(Array.from(ultima).length <= 600, String(Array.from(ultima).length));
   assert.match(linhas.at(-2), /^\(e mais \d+\)$/, 'o Esperando cortado antes da linha');
+});
+
+// ---------- T45 (PLANO-TELEGRAM.md, "T45"): a marca do Sincronizar na edicao da aba tocada que sai do painel ----------
+
+test('T45 5. modo padrao: o toque no Sincronizar grava o sincronizadoEm; a aba tocada que sai do painel (o tirarDoPainel, que monta os dados por fora) edita mantendo a marca', async () => {
+  const h = montar();
+  await cena(h);
+  await lerTg(h, [msgTg(h, '/painel')]);
+  const id = estado(h).tg.painel.mensagem.messageId;
+  assert.ok(painel(h).esperando.some((x) => x.sid === S(1)));
+  const edicoes = () => h.tg.de('editar').filter((c) => c.args[0] === id).map((c) => c.args[1]);
+  // "HH:MM:SS" de Brasilia (UTC-3) por conta propria, sem o codigo testado
+  const marca = (ms) => ` · sincronizado às ${new Date(ms - 180 * MIN).toISOString().slice(11, 19)}</p>`;
+  h.t += 2000;
+  const t1 = h.t;
+  h.nUpd += 1; // o toque em [Sincronizar] (o callback_query do tocar do tests/porteiro-t38.test.mjs)
+  await lerTg(h, [{
+    update_id: h.nUpd,
+    callback_query: { id: `q${h.nUpd}`, from: { id: DONO, is_bot: false }, message: { message_id: id, chat: { id: DONO, type: 'private' } }, data: 'p:s' },
+  }]);
+  await bombear(h.cru);
+  assert.equal(estado(h).painelTg.sincronizadoEm, iso(t1));
+  assert.ok(edicoes().at(-1)?.html.includes(marca(t1)), edicoes().at(-1)?.html);
+  h.tg.zerar();
+  await lerTg(h, [msgTg(h, `/start a_${S(1)}`)]);
+  await bombear(h.cru);
+  assert.ok(logs(h).some((l) => l.endsWith(`Telegram: a aba ${S(1)} saiu do painel (tocada; esperando)`)), logs(h).join('\n'));
+  assert.equal(painel(h).esperando.some((x) => x.sid === S(1)), false, 'a tocada saiu do painel');
+  assert.equal(painel(h).sincronizadoEm, iso(t1));
+  const ed = edicoes().at(-1);
+  assert.ok(ed && ed.html.includes(marca(t1)), ed?.html);
+  assert.equal(estado(h).painelTg.sincronizadoEm, iso(t1), 'tirar do painel nao grava');
+});
+
+// ---------- T48: a linha da conta do Claude na edicao do Sincronizar e da aba tocada que sai do painel ----------
+
+test('T48 5. modo padrao: o toque no Sincronizar leva o uso e o sincronizadoEm juntos; a aba tocada que sai do painel (o tirarDoPainel) edita mantendo o uso e a linha da conta em cima', async () => {
+  const USO = { conta: 'Conta Um', sessao: { pct: 21, zeraEm: null }, semana: { pct: 42, zeraEm: null } };
+  const LINHA = '<p>Conta: Conta Um · 5 h: 21% · semana: 42%</p><h3>';
+  const h = montar({ lerUsoClaude: () => USO });
+  await cena(h);
+  await lerTg(h, [msgTg(h, '/painel')]);
+  const id = estado(h).tg.painel.mensagem.messageId;
+  assert.deepEqual(painel(h).uso, USO);
+  const edicoes = () => h.tg.de('editar').filter((c) => c.args[0] === id).map((c) => c.args[1]);
+  const marca = (ms) => ` · sincronizado às ${new Date(ms - 180 * MIN).toISOString().slice(11, 19)}</p>`;
+  h.t += 2000;
+  const t1 = h.t;
+  h.nUpd += 1; // o toque em [Sincronizar]
+  await lerTg(h, [{
+    update_id: h.nUpd,
+    callback_query: { id: `q${h.nUpd}`, from: { id: DONO, is_bot: false }, message: { message_id: id, chat: { id: DONO, type: 'private' } }, data: 'p:s' },
+  }]);
+  await bombear(h.cru);
+  assert.deepEqual([painel(h).uso, painel(h).sincronizadoEm], [USO, iso(t1)]);
+  const ed1 = edicoes().at(-1);
+  assert.ok(ed1 && ed1.html.startsWith(LINHA) && ed1.html.includes(marca(t1)), ed1?.html);
+  h.tg.zerar();
+  await lerTg(h, [msgTg(h, `/start a_${S(1)}`)]);
+  await bombear(h.cru);
+  assert.equal(painel(h).esperando.some((x) => x.sid === S(1)), false, 'a tocada saiu do painel');
+  assert.deepEqual([painel(h).uso, painel(h).sincronizadoEm], [USO, iso(t1)]);
+  const ed2 = edicoes().at(-1);
+  assert.ok(ed2 && ed2.html.startsWith(LINHA) && ed2.html.includes(marca(t1)), ed2?.html);
 });

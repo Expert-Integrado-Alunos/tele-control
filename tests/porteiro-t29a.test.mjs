@@ -138,8 +138,8 @@ function dubleTg(h) {
 }
 
 // `config` = o config.json da pasta de estado: objeto (gravado no FORMATO do instalador), texto (cru) ou null (sem
-// arquivo). `resolvidasTg` e `vozTg` so entram se vierem (o rodar passa os 2 do mesmo config).
-function montar({ config = { telegram: { ligado: true } }, resolvidasTg, vozTg, transcrever, falar, canalPrincipal } = {}) {
+// arquivo). `resolvidasTg` e `vozTg` so entram se vierem (o rodar passa os 2 do mesmo config). T46: `lidoTg` idem.
+function montar({ config = { telegram: { ligado: true } }, resolvidasTg, vozTg, lidoTg, transcrever, falar, canalPrincipal } = {}) {
   const raiz = pastaTemp('t29a-');
   const env = {
     SESSOES_WPP_DIR: path.join(raiz, 'estado'),
@@ -179,6 +179,7 @@ function montar({ config = { telegram: { ligado: true } }, resolvidasTg, vozTg, 
   if (falar) h.opcoes.falar = falar;
   if (resolvidasTg !== undefined) h.opcoes.resolvidasTg = resolvidasTg;
   if (vozTg !== undefined) h.opcoes.vozTg = vozTg;
+  if (lidoTg !== undefined) h.opcoes.lidoTg = lidoTg;
   h.cru = criarPorteiro(h.opcoes);
   h.p = comBomba(h.cru);
   h.t += 1000;
@@ -608,4 +609,512 @@ test('T29a 8. menu: os 5 itens na ordem do dono (T39: painel, central, rua, modo
   const r = await ligarTelegram({ config: { ligado: true }, token: `${BOT}:falso`, ident: { chatId: DONO, botId: BOT }, criarTelegram: () => tg });
   assert.equal(r, tg, 'ligado');
   assert.deepEqual(menus, [MENU_5], 'a lista nova vai pro Telegram na subida');
+});
+
+// ---------- T46: o sinal de lido em cima da fala do dono (PLANO-TELEGRAM.md, "T46"; Eric, 05/12 e 06/12/2026) ----------
+// O duble padrao (dubleTg) NAO tem `reagir`: os testes de cima seguem iguais e provam o "adaptador sem reagir = nada".
+// Aqui cada teste poe o seu no h.tg (grava a chamada como os outros metodos e devolve o que `responder` der).
+
+const LIDO = '👀';
+function comReagir(h, responder = async () => ({ ok: true })) {
+  h.tg.reagir = async (messageId, emoji) => {
+    h.tg.chamadas.push({ metodo: 'reagir', args: [messageId, emoji] });
+    return responder(messageId, emoji);
+  };
+}
+const reacoes = (h) => h.tg.de('reagir').map((c) => c.args);
+const linhasLido = (h) => logs(h).filter((l) => l.includes('Telegram: sinal de lido'));
+// Os metodos do Telegram depois da 1a leitura (a que trouxe o lote), sem as leituras: o que o update gerou, na ordem
+function doUpdate(h) {
+  const i = h.tg.chamadas.findIndex((c) => c.metodo === 'lerAtualizacoes');
+  return h.tg.chamadas.slice(i + 1).map((c) => c.metodo).filter((m) => m !== 'lerAtualizacoes');
+}
+// A aba S1 com o chamado na tela, o Telegram ligado e o modo rua (o molde do respostaDeAudio); o que estava na fila do
+// canal ja saiu e as chamadas estao zeradas. Devolve o id do chamado na tela.
+async function abaPronta(h, sid = 'S1', titulo = 'Faro') {
+  aba(h, sid, titulo);
+  const tela = await chamadoNaTela(h, sid, titulo);
+  ligarTg(h);
+  await ligarRua(h);
+  await h.p.esperarTelegram(15000);
+  h.tg.zerar();
+  return tela;
+}
+// O update lido e tratado ate a entrega (a fala na fila de entrega sai pelo bombear)
+async function lerEEntregar(h, u) {
+  await lerTg(h, [u]);
+  await h.p.esperarTelegram(15000);
+  await bombear(h.cru);
+}
+const fotoTg = (h, { respondeA = null, legenda } = {}) => {
+  const fileId = `F${h.nUpd + 1}`;
+  h.tg.ext[fileId] = '.jpg';
+  const extra = { photo: [{ file_id: `${fileId}-mini`, file_size: 10 }, { file_id: fileId, file_size: 900 }] };
+  if (legenda !== undefined) extra.caption = legenda;
+  return msgTg(h, undefined, { respondeA, extra });
+};
+
+test('T46 1. texto do dono em cima do chamado: 1 reagir(<id dele>, "👀"), antes de qualquer outra chamada do Telegram do update; 1 linha "sinal de lido na mensagem <id> (update <n>)"; a fala vai pra aba', async () => {
+  const h = montar({ canalPrincipal: 'telegram' });
+  comReagir(h);
+  const tela = await abaPronta(h);
+  const u = msgTg(h, 'Pode publicar.', { respondeA: tela });
+  await lerEEntregar(h, u);
+  assert.deepEqual(reacoes(h), [[mid(u), LIDO]]);
+  const metodos = doUpdate(h);
+  assert.equal(metodos.indexOf('reagir'), 0, `o reagir antes de tudo do update: ${JSON.stringify(metodos)}`);
+  const linhas = linhasLido(h);
+  assert.equal(linhas.length, 1, linhas.join('\n'));
+  assert.ok(linhas[0].endsWith(`Telegram: sinal de lido na mensagem ${mid(u)} (update ${u.update_id})`), linhas[0]);
+  assert.equal(h.entregas.length, 1, 'a fala foi tratada');
+  assert.equal(h.entregas[0].sessionId, 'S1', 'a fala foi pra aba');
+});
+
+test('T46 2. audio (voice) do dono: o reagir sai antes do baixar (e o audio vai pra fila da transcricao); foto sem legenda: o reagir antes do baixar tambem', async () => {
+  const h = montar({ canalPrincipal: 'telegram' });
+  comReagir(h);
+  const tela = await abaPronta(h);
+  const a = audioTg(h, { respondeA: tela });
+  await lerTg(h, [a]);
+  assert.deepEqual(reacoes(h), [[mid(a), LIDO]]);
+  let metodos = doUpdate(h);
+  assert.equal(metodos.indexOf('reagir'), 0, JSON.stringify(metodos));
+  assert.ok(metodos.indexOf('baixar') > 0, `o audio baixou depois do reagir: ${JSON.stringify(metodos)}`);
+  assert.ok(logs(h).some((l) => l.endsWith(`Telegram: audio do dono na fila da transcricao (tg-u${a.update_id})`)), logs(h).join('\n'));
+
+  h.tg.zerar();
+  const f = fotoTg(h, { respondeA: tela });
+  await lerTg(h, [f]);
+  assert.deepEqual(reacoes(h), [[mid(f), LIDO]]);
+  metodos = doUpdate(h);
+  assert.equal(metodos.indexOf('reagir'), 0, JSON.stringify(metodos));
+  assert.ok(metodos.indexOf('baixar') > 0, `a foto baixou depois do reagir: ${JSON.stringify(metodos)}`);
+  assert.equal(linhasLido(h).length, 2, linhasLido(h).join('\n'));
+});
+
+test('T46 3. nao reage: o /painel, o /start a_<aba>, a foto com legenda de comando e o toque de botao; o par: o texto "painel" (sem a barra) reage', async () => {
+  const h = montar({ canalPrincipal: 'telegram' });
+  comReagir(h);
+  const tela = await abaPronta(h);
+  await lerTg(h, [msgTg(h, '/painel')]);
+  assert.ok(h.tg.de('enviar').length >= 1, 'o /painel foi tratado');
+  await lerTg(h, [msgTg(h, '/start a_S1')]);
+  await lerTg(h, [fotoTg(h, { legenda: '/painel' })]);
+  await lerTg(h, [toqueTg(h, 'zz', tela)]);
+  assert.ok(h.tg.de('responderToque').length >= 1, 'o toque foi tratado');
+  assert.deepEqual(reacoes(h), [], 'comando e toque nunca reagem');
+  assert.deepEqual(linhasLido(h), []);
+
+  const solto = msgTg(h, 'painel');
+  await lerTg(h, [solto]);
+  assert.deepEqual(reacoes(h), [[mid(solto), LIDO]], 'o texto sem a barra e fala: reage');
+});
+
+test('T46 4. controle travado (e.trava): a fala nao reage (nem linha de log) e nao vai pra aba; o par: a mesma fala sem a trava reage', async () => {
+  const h = montar({ canalPrincipal: 'telegram' });
+  comReagir(h);
+  const tela = await abaPronta(h);
+  mexer(h, (e) => { e.trava = true; });
+  await lerEEntregar(h, msgTg(h, 'Pode publicar.', { respondeA: tela }));
+  assert.deepEqual(reacoes(h), [], 'travado: o sinal mentiria');
+  assert.deepEqual(linhasLido(h), []);
+  assert.equal(h.entregas.length, 0, 'travado: a fala nao foi tratada');
+
+  mexer(h, (e) => { e.trava = false; });
+  const u = msgTg(h, 'Pode publicar.', { respondeA: tela });
+  await lerEEntregar(h, u);
+  assert.deepEqual(reacoes(h), [[mid(u), LIDO]]);
+  assert.equal(h.entregas.length, 1);
+  assert.equal(h.entregas[0].sessionId, 'S1');
+});
+
+test('T46 5. reagir que falha ({ok: false}) ou que lanca = 1 linha "sinal de lido falhou na mensagem <id> (...)" e a fala segue pra aba; o mesmo update entregue 2 vezes = 1 reagir so', async () => {
+  for (const [qual, responder, detalhe] of [
+    ['ok false', async () => ({ ok: false, erro: 'x' }), 'x'],
+    ['lanca', async () => { throw new Error('caiu a rede'); }, 'caiu a rede'],
+  ]) {
+    const h = montar({ canalPrincipal: 'telegram' });
+    comReagir(h, responder);
+    const tela = await abaPronta(h);
+    const u = msgTg(h, 'Pode publicar.', { respondeA: tela });
+    await lerEEntregar(h, u);
+    assert.deepEqual(reacoes(h), [[mid(u), LIDO]], qual);
+    const linhas = linhasLido(h);
+    assert.equal(linhas.length, 1, `${qual}: ${linhas.join('\n')}`);
+    assert.ok(linhas[0].endsWith(`Telegram: sinal de lido falhou na mensagem ${mid(u)} (${detalhe})`), `${qual}: ${linhas[0]}`);
+    assert.equal(h.entregas.length, 1, `${qual}: a fala foi tratada`);
+    assert.equal(h.entregas[0].sessionId, 'S1', `${qual}: a fala foi pra aba`);
+  }
+
+  const h = montar({ canalPrincipal: 'telegram' });
+  comReagir(h);
+  const tela = await abaPronta(h);
+  const u = msgTg(h, 'Pode publicar.', { respondeA: tela });
+  await lerEEntregar(h, u);
+  await lerTg(h, [u]);
+  await lerTg(h, [u, u]);
+  await bombear(h.cru);
+  assert.deepEqual(reacoes(h), [[mid(u), LIDO]], 'ja visto: 1 reagir so');
+  assert.equal(linhasLido(h).length, 1);
+  assert.equal(h.entregas.length, 1, 'e 1 entrega so');
+});
+
+test('T46 6. porteiro com lidoTg false = nenhum reagir (nem linha) e a fala segue pra aba; o par com o padrao reage; rodar (fonte): o lidoTg sai do telegram.lido do mesmo config', async () => {
+  const h = montar({ canalPrincipal: 'telegram', lidoTg: false });
+  comReagir(h);
+  const tela = await abaPronta(h);
+  await lerEEntregar(h, msgTg(h, 'Pode publicar.', { respondeA: tela }));
+  assert.deepEqual(reacoes(h), [], 'desligado');
+  assert.deepEqual(linhasLido(h), []);
+  assert.equal(h.entregas.length, 1);
+  assert.equal(h.entregas[0].sessionId, 'S1');
+
+  const h2 = montar({ canalPrincipal: 'telegram' });
+  comReagir(h2);
+  const tela2 = await abaPronta(h2);
+  const u2 = msgTg(h2, 'Pode publicar.', { respondeA: tela2 });
+  await lerEEntregar(h2, u2);
+  assert.deepEqual(reacoes(h2), [[mid(u2), LIDO]], 'o padrao: ligado');
+
+  const fonte = fs.readFileSync(path.join(REPO, 'porteiro.mjs'), 'utf8');
+  const ini = fonte.indexOf('async function rodar(');
+  const fim = fonte.slice(ini + 1).search(/\n(?:async )?function /);
+  const rodar = fim === -1 ? fonte.slice(ini) : fonte.slice(ini, ini + 1 + fim);
+  const inicio = rodar.indexOf('criarPorteiro({');
+  const chamada = rodar.slice(inicio, rodar.indexOf('});', inicio));
+  const esperada = 'lidoTg: configTg.lido !== false,';
+  assert.ok(chamada.includes(esperada), esperada);
+  assert.equal(chamada.split('lidoTg:').length, 2, '1 vez so');
+  assert.ok(rodar.indexOf('const configTg = ') < inicio, 'o configTg lido antes');
+});
+
+test('T46 7. adaptador sem reagir (o duble padrao) e lidoTg no padrao: a fala segue pra aba e o log nao tem NENHUMA linha "sinal de lido" (nem a de sucesso, nem a "falhou"); o par com reagir deixa a linha', async () => {
+  const comSinal = (hh) => logs(hh).filter((l) => l.includes('sinal de lido'));
+  const h = montar({ canalPrincipal: 'telegram' });
+  assert.ok(!('reagir' in h.tg), 'o duble padrao nao tem reagir');
+  const tela = await abaPronta(h);
+  await lerEEntregar(h, msgTg(h, 'Pode publicar.', { respondeA: tela }));
+  assert.deepEqual(comSinal(h), [], `sem reagir = nada no log: ${comSinal(h).join('\n')}`);
+  assert.equal(h.entregas.length, 1, 'a fala foi tratada');
+  assert.equal(h.entregas[0].sessionId, 'S1', 'a fala foi pra aba');
+
+  const h2 = montar({ canalPrincipal: 'telegram' });
+  comReagir(h2);
+  const tela2 = await abaPronta(h2);
+  const u2 = msgTg(h2, 'Pode publicar.', { respondeA: tela2 });
+  await lerEEntregar(h2, u2);
+  const linhas = comSinal(h2);
+  assert.equal(linhas.length, 1, `o par: a linha existe e o filtro a enxerga: ${linhas.join('\n')}`);
+  assert.ok(linhas[0].endsWith(`Telegram: sinal de lido na mensagem ${mid(u2)} (update ${u2.update_id})`), linhas[0]);
+  assert.equal(h2.entregas.length, 1);
+  assert.equal(h2.entregas[0].sessionId, 'S1');
+});
+
+// ---------- T47 (PLANO-TELEGRAM.md, "T47", contrato 4): os arquivos da resposta da aba direto no chat ----------
+// O duble padrao nao tem enviarArquivo: `comArquivo` poe um no h.tg daquele teste (grava a chamada como os outros
+// metodos e devolve o que `fn` der; `fn` que lanca = o enviarArquivo lanca na hora). Os arquivos sao de verdade, numa
+// pastaTemp. O parou com `anexos` = o parou do molde com o campo a mais (como o hook grava).
+
+function comArquivo(h, fn = () => ({ ok: true, messageId: 950, bytes: 2097152 })) {
+  h.tg.enviarArquivo = (pedido) => {
+    h.tg.chamadas.push({ metodo: 'enviarArquivo', args: [pedido] });
+    return fn(pedido);
+  };
+}
+function arquivosDe(...nomes) {
+  const dir = pastaTemp('t47-');
+  return nomes.map((n) => {
+    const c = path.join(dir, n);
+    fs.writeFileSync(c, `conteudo de ${n}`);
+    return c;
+  });
+}
+const pedidosArq = (h) => h.tg.de('enviarArquivo').map((c) => c.args[0]);
+const linhasArq = (h) => logs(h).filter((l) => l.includes('arquivo'));
+const comFrase = (h, frase) => h.tg.chamadas.filter((c) => JSON.stringify(c.args).includes(frase));
+const PAD_ENVIADO = (nome, mb) => `Telegram: arquivo enviado (S1; ${nome}; ${mb} MB)`;
+// o numero `n` em qualquer valor ou chave do objeto (o registro de mensagens do canal e por id)
+function temNumero(x, n) {
+  if (x === n) return true;
+  if (x && typeof x === 'object') return Object.entries(x).some(([k, v]) => k === String(n) || temNumero(v, n));
+  return false;
+}
+// A fala dele em cima do chamado da S1 (Faro) -> a aba responde com `anexos` -> a resposta marcada no canal (o texto
+// ainda nao saiu; as chamadas zeradas). Devolve a fala.
+async function respostaComAnexos(h, anexos, o = {}) {
+  const tela = await abaPronta(h);
+  const u = msgTg(h, 'Manda o relatório.', { respondeA: tela });
+  await lerEEntregar(h, u);
+  assert.equal(h.entregas.at(-1).sessionId, 'S1', 'a fala foi pra aba');
+  transcript(h, 'S1', [peer(h.entregas.at(-1), iso(h.t + 1000))]);
+  h.t += MIN;
+  // com a linha do dono no comeco (sem ela a aba "respondeu sem a linha" e a fala e reentregue)
+  evento(h, { ...parou(h, 'S1', { final: '> Telegram do Davi (19:00): «Manda o relatório.»\n\nSegue o relatório.', ...o }), anexos });
+  await h.p.passoEventos();
+  h.tg.zerar();
+  return u;
+}
+
+test('T47 1. resposta a uma fala do Telegram com anexos: depois do texto, 1 enviarArquivo (caminho, legenda "<Titulo>: arq.pdf", em cima da fala dele, com notificacao); log "arquivo enviado (S1; arq.pdf; 2.0 MB)"; o canal nao registra o arquivo; nada repetido', async () => {
+  const h = montar({ canalPrincipal: 'telegram' });
+  comArquivo(h);
+  const [arq] = arquivosDe('arq.pdf');
+  const u = await respostaComAnexos(h, [arq]);
+  await h.p.esperarTelegram(15000);
+  assert.deepEqual(pedidosArq(h), [{ caminho: arq, legenda: 'Faro: arq.pdf', responderA: mid(u), silencioso: false }]);
+  const iTexto = h.tg.chamadas.findIndex((c) => c.metodo === 'enviar' && c.args[0].responderA === mid(u));
+  const iArq = h.tg.chamadas.findIndex((c) => c.metodo === 'enviarArquivo');
+  assert.ok(iTexto >= 0 && iArq > iTexto, `o texto antes do arquivo: ${JSON.stringify(h.tg.chamadas.map((c) => c.metodo))}`);
+  const enviados = logs(h).filter((l) => l.endsWith(PAD_ENVIADO('arq.pdf', '2.0')));
+  assert.equal(enviados.length, 1, logs(h).join('\n'));
+  assert.equal(temNumero(estado(h).tg, 950), false, 'o arquivo nao entra no estado do canal');
+  h.tg.zerar();
+  await h.p.esperarTelegram(15000);
+  await h.p.esperarTelegram(15000);
+  assert.deepEqual(pedidosArq(h), [], 'nada repetido');
+  assert.equal(temNumero(estado(h).tg, 950), false);
+});
+
+test('T47 2. aba que para sozinha com pergunta e modo rua ligado (o aviso) com anexos: 1 enviarArquivo sem citar, depois do aviso; o par: o mesmo evento com o dono no PC = nenhum enviarArquivo', async () => {
+  for (const rua of [true, false]) {
+    const h = montar({ canalPrincipal: 'telegram' });
+    comArquivo(h);
+    const [arq] = arquivosDe('arq.pdf');
+    aba(h, 'S1', 'Faro');
+    ligarTg(h);
+    if (rua) await ligarRua(h);
+    await h.p.esperarTelegram(15000);
+    h.tg.zerar();
+    h.t += MIN;
+    evento(h, { ...parou(h, 'S1', { final: 'Terminei a revisão. Publico o site?', marcas: { decisao: false, fica: false, pergunta: true } }), anexos: [arq] });
+    await h.p.passoEventos();
+    await h.p.esperarTelegram(15000);
+    await h.p.esperarTelegram(15000);
+    if (!rua) {
+      assert.deepEqual(pedidosArq(h), [], 'dono no PC: nada vai pro Telegram');
+      assert.deepEqual(linhasArq(h), []);
+      continue;
+    }
+    assert.deepEqual(pedidosArq(h), [{ caminho: arq, legenda: 'Faro: arq.pdf', responderA: null, silencioso: false }]);
+    const iAviso = h.tg.chamadas.findIndex((c) => c.metodo === 'enviar' && JSON.stringify(c.args).includes('Publico o site?'));
+    const iArq = h.tg.chamadas.findIndex((c) => c.metodo === 'enviarArquivo');
+    assert.ok(iAviso >= 0 && iArq > iAviso, `o aviso antes do arquivo: ${JSON.stringify(h.tg.chamadas.map((c) => c.metodo))}`);
+    assert.equal(logs(h).filter((l) => l.endsWith(PAD_ENVIADO('arq.pdf', '2.0'))).length, 1, logs(h).join('\n'));
+  }
+});
+
+test('T47 3. falhas: grande, sumiu e vazio com a frase de cada um; sem motivo e o enviarArquivo que lanca = "o envio falhou"; 1 linha de sistema no chat e o log "arquivo nao enviado"; com 2 arquivos em que o 1o falha, o 2o sai', async () => {
+  const lanca = () => { throw new Error('caiu a rede'); };
+  for (const [qual, fn, motivo] of [
+    ['grande', () => ({ ok: false, erro: 'x', motivo: 'grande' }), 'passa de 50 MB'],
+    ['sumiu', () => ({ ok: false, erro: 'x', motivo: 'sumiu' }), 'não achei o arquivo no PC'],
+    ['vazio', () => ({ ok: false, erro: 'x', motivo: 'vazio' }), 'o arquivo está vazio'],
+    ['sem motivo', () => ({ ok: false, erro: 'x' }), 'o envio falhou'],
+    ['lanca', lanca, 'o envio falhou'],
+    ['rejeita', () => Promise.reject(new Error('caiu a rede')), 'o envio falhou'],
+  ]) {
+    const h = montar({ canalPrincipal: 'telegram' });
+    comArquivo(h, fn);
+    const [arq] = arquivosDe('arq.pdf');
+    await respostaComAnexos(h, [arq]);
+    await h.p.esperarTelegram(15000);
+    await h.p.esperarTelegram(15000);
+    assert.equal(pedidosArq(h).length, 1, qual);
+    const frase = `Não consegui mandar o arquivo arq.pdf: ${motivo}.`;
+    assert.equal(comFrase(h, frase).length, 1, `${qual}: ${JSON.stringify(h.tg.chamadas.map((c) => c.args))}`);
+    assert.equal(comFrase(h, frase)[0].metodo === 'enviarArquivo', false, qual);
+    const linhas = logs(h).filter((l) => l.includes('Telegram: arquivo nao enviado (S1; arq.pdf; '));
+    assert.equal(linhas.length, 1, `${qual}: ${logs(h).join('\n')}`);
+    assert.equal(logs(h).some((l) => l.includes('arquivo enviado')), false, qual);
+  }
+
+  const h = montar({ canalPrincipal: 'telegram' });
+  comArquivo(h, (p) => (p.caminho.endsWith('a.pdf') ? { ok: false, erro: 'x', motivo: 'sumiu' } : { ok: true, messageId: 951, bytes: 1048576 }));
+  const [a, b] = arquivosDe('a.pdf', 'b.pdf');
+  await respostaComAnexos(h, [a, b]);
+  await h.p.esperarTelegram(15000);
+  await h.p.esperarTelegram(15000);
+  assert.deepEqual(pedidosArq(h).map((p) => p.caminho), [a, b]);
+  assert.equal(comFrase(h, 'Não consegui mandar o arquivo a.pdf: não achei o arquivo no PC.').length, 1);
+  assert.equal(logs(h).filter((l) => l.endsWith(PAD_ENVIADO('b.pdf', '1.0'))).length, 1, logs(h).join('\n'));
+});
+
+test('T47 4. o upload pendurado nao segura o laco: a 2a fala dele e lida e vai pra aba; resolvido depois, o log ganha o "arquivo enviado"', async () => {
+  const h = montar({ canalPrincipal: 'telegram' });
+  const pendentes = [];
+  comArquivo(h, () => new Promise((ok) => { pendentes.push(ok); }));
+  const [arq] = arquivosDe('arq.pdf');
+  const u = await respostaComAnexos(h, [arq]);
+  await h.p.esperarTelegram(15000);
+  assert.equal(pedidosArq(h).length, 1, 'o upload comecou');
+  assert.equal(pendentes.length, 1);
+  const resp = h.tg.chamadas.find((c) => c.metodo === 'enviar' && c.args[0].responderA === mid(u));
+  assert.ok(resp, 'o texto saiu');
+  const u2 = msgTg(h, 'E o resumo?', { respondeA: resp.id });
+  await lerEEntregar(h, u2);
+  assert.equal(h.entregas.length, 2, 'a 2a fala foi tratada com o upload pendurado');
+  assert.equal(h.entregas[1].sessionId, 'S1', 'a 2a fala foi pra aba');
+  assert.equal(linhasArq(h).length, 0, `ainda nada: ${linhasArq(h).join('\n')}`);
+  pendentes[0]({ ok: true, messageId: 950, bytes: 2097152 });
+  await tique();
+  await h.p.esperarTelegram(15000);
+  assert.equal(logs(h).filter((l) => l.endsWith(PAD_ENVIADO('arq.pdf', '2.0'))).length, 1, logs(h).join('\n'));
+  assert.equal(pedidosArq(h).length, 1, 'nada repetido');
+});
+
+test('T47 5. travado = nenhum enviarArquivo e a fila esvazia; duble sem enviarArquivo = nenhuma linha "arquivo" (o par com o comArquivo deixa a linha); anexos torto = nada', async () => {
+  const h = montar({ canalPrincipal: 'telegram' });
+  comArquivo(h);
+  const [arq] = arquivosDe('arq.pdf');
+  await respostaComAnexos(h, [arq]);
+  mexer(h, (e) => { e.trava = true; });
+  await h.p.esperarTelegram(15000);
+  mexer(h, (e) => { e.trava = false; });
+  await h.p.esperarTelegram(15000);
+  await h.p.esperarTelegram(15000);
+  assert.deepEqual(pedidosArq(h), [], 'travado: a fila esvaziou');
+  assert.deepEqual(linhasArq(h), []);
+
+  const sem = montar({ canalPrincipal: 'telegram' });
+  assert.ok(!('enviarArquivo' in sem.tg), 'o duble padrao nao tem enviarArquivo');
+  const [arq2] = arquivosDe('arq.pdf');
+  await respostaComAnexos(sem, [arq2]);
+  await sem.p.esperarTelegram(15000);
+  await sem.p.esperarTelegram(15000);
+  assert.deepEqual(linhasArq(sem), [], `sem enviarArquivo = nada no log: ${linhasArq(sem).join('\n')}`);
+  assert.equal(sem.tg.de('enviar').length >= 1, true, 'o texto saiu');
+
+  const par = montar({ canalPrincipal: 'telegram' });
+  comArquivo(par);
+  const [arq3] = arquivosDe('arq.pdf');
+  await respostaComAnexos(par, [arq3]);
+  await par.p.esperarTelegram(15000);
+  assert.equal(linhasArq(par).length, 1, `o par: a linha existe e o filtro a enxerga: ${linhasArq(par).join('\n')}`);
+
+  for (const torto of ['x', [], [42, '']]) {
+    const t = montar({ canalPrincipal: 'telegram' });
+    comArquivo(t);
+    await respostaComAnexos(t, torto);
+    await t.p.esperarTelegram(15000);
+    await t.p.esperarTelegram(15000);
+    assert.deepEqual(pedidosArq(t), [], JSON.stringify(torto));
+    assert.deepEqual(linhasArq(t), [], JSON.stringify(torto));
+    assert.equal(t.tg.de('enviar').length >= 1, true, `${JSON.stringify(torto)}: o texto saiu`);
+  }
+});
+
+test('T47 7. 6 caminhos no evento = 5 enviarArquivo, na ordem dos caminhos', async () => {
+  const h = montar({ canalPrincipal: 'telegram' });
+  comArquivo(h);
+  const arqs = arquivosDe('a1.pdf', 'a2.pdf', 'a3.pdf', 'a4.pdf', 'a5.pdf', 'a6.pdf');
+  await respostaComAnexos(h, arqs);
+  await h.p.esperarTelegram(15000);
+  await h.p.esperarTelegram(15000);
+  assert.deepEqual(pedidosArq(h).map((p) => p.caminho), arqs.slice(0, 5));
+  assert.deepEqual(pedidosArq(h).map((p) => p.legenda), ['a1', 'a2', 'a3', 'a4', 'a5'].map((n) => `Faro: ${n}.pdf`));
+});
+
+// T47 9 e 10: o molde e o aviso do T47 2 (a aba para sozinha com pergunta, modo rua ligado: o aviso vai pro Telegram e
+// os anexos entram na fila da aba atras dele); o T47 11 usa a resposta do T47 1. O ensaio e o do T17b 5
+// (porteiro-telegram.test.mjs): um 2o porteiro com `ensaio: true` sobre a copia do estado (estado-ensaio.json), com o
+// mesmo duble. O porteiro em ensaio nunca roda o passoAnexosTg: o que provaria um arquivo na fila dele e o teto.
+
+// Faro viva, o Telegram ligado e o modo rua ligado; as chamadas zeradas
+async function abaNaRua(h) {
+  aba(h, 'S1', 'Faro');
+  ligarTg(h);
+  await ligarRua(h);
+  await h.p.esperarTelegram(15000);
+  h.tg.zerar();
+}
+// 1 parou da S1 com pergunta (vira aviso no Telegram) e `anexos`; o relogio anda 1 min antes (cada parou com finalTs novo)
+function avisoComAnexos(h, anexos, n = 1) {
+  h.t += MIN;
+  evento(h, { ...parou(h, 'S1', { final: `Terminei a revisão ${n}. Publico o site?`, marcas: { decisao: false, fica: false, pergunta: true } }), anexos });
+}
+const cincoArquivos = (n) => arquivosDe(...[1, 2, 3, 4, 5].map((i) => `a${n}${i}.pdf`));
+const contaLog = (h, linha) => logs(h).filter((l) => l.endsWith(linha)).length;
+
+test('T47 9. ensaio: o aviso com anexos tratado por um porteiro em ensaio = nenhum enviarArquivo e 1 linha "arquivo nao sai no ensaio"; nada entra na fila da aba (mais 2 avisos de 5 = 1 linha por aviso e nenhum "descartado"); o par: o mesmo fora do ensaio chama o enviarArquivo', async () => {
+  const NAO_SAI = 'Telegram: arquivo nao sai no ensaio';
+  const h = montar({ canalPrincipal: 'telegram' });
+  comArquivo(h);
+  await abaNaRua(h);
+  fs.copyFileSync(path.join(h.env.SESSOES_WPP_DIR, 'estado.json'), path.join(h.env.SESSOES_WPP_DIR, 'estado-ensaio.json'));
+  const pe = comBomba(criarPorteiro({ ...h.opcoes, ensaio: true }));
+  const [arq] = arquivosDe('arq.pdf');
+  avisoComAnexos(h, [arq]);
+  await pe.passoEventos();
+  for (let i = 0; i < 3; i++) await pe.esperarTelegram(15000);
+  assert.deepEqual(pedidosArq(h), [], 'ensaio: nenhum enviarArquivo');
+  assert.equal(contaLog(h, NAO_SAI), 1, logs(h).join('\n'));
+  assert.deepEqual(linhasArq(h).filter((l) => !l.endsWith(NAO_SAI)), [], linhasArq(h).join('\n'));
+  // o ensaio nao poe nada na fila da aba: 15 arquivos da mesma aba e o teto de 10 nunca conta
+  for (const n of [2, 3]) {
+    avisoComAnexos(h, cincoArquivos(n), n);
+    await pe.passoEventos();
+  }
+  for (let i = 0; i < 3; i++) await pe.esperarTelegram(15000);
+  assert.deepEqual(pedidosArq(h), [], 'ensaio: nenhum enviarArquivo');
+  assert.equal(contaLog(h, NAO_SAI), 3, logs(h).join('\n'));
+  assert.deepEqual(linhasArq(h).filter((l) => !l.endsWith(NAO_SAI)), [], `nada na fila, nada descartado: ${linhasArq(h).join('\n')}`);
+
+  // o par: o mesmo aviso fora do ensaio
+  const par = montar({ canalPrincipal: 'telegram' });
+  comArquivo(par);
+  await abaNaRua(par);
+  const [arq2] = arquivosDe('arq.pdf');
+  avisoComAnexos(par, [arq2]);
+  await par.p.passoEventos();
+  for (let i = 0; i < 3; i++) await par.p.esperarTelegram(15000);
+  assert.deepEqual(pedidosArq(par), [{ caminho: arq2, legenda: 'Faro: arq.pdf', responderA: null, silencioso: false }]);
+  assert.equal(contaLog(par, NAO_SAI), 0, logs(par).join('\n'));
+});
+
+test('T47 10. teto de 10 por aba: 3 avisos seguidos da mesma aba com 5 arquivos cada, antes de qualquer envio = 10 enviarArquivo (os 10 primeiros, na ordem) e 1 linha "arquivo descartado (S1; 5 passa(m) de 10 na fila)"', async () => {
+  const h = montar({ canalPrincipal: 'telegram' });
+  comArquivo(h);
+  await abaNaRua(h);
+  const lotes = [1, 2, 3].map((n) => cincoArquivos(n));
+  for (const [i, lote] of lotes.entries()) {
+    avisoComAnexos(h, lote, i + 1);
+    await h.p.passoEventos(); // sem esperarTelegram no meio: nenhum arquivo dispara antes do 3o aviso
+  }
+  assert.deepEqual(pedidosArq(h), [], 'nada saiu ainda');
+  for (let i = 0; i < 3; i++) await h.p.esperarTelegram(15000);
+  assert.deepEqual(pedidosArq(h).map((p) => p.caminho), [...lotes[0], ...lotes[1]], 'no maximo 10, os primeiros');
+  assert.equal(contaLog(h, 'Telegram: arquivo descartado (S1; 5 passa(m) de 10 na fila)'), 1, logs(h).join('\n'));
+  assert.equal(logs(h).filter((l) => l.includes('arquivo descartado')).length, 1, logs(h).join('\n'));
+});
+
+test('T47 11. o texto da aba preso na fila do canal (o enviar falhando) por 10 min = o arquivo desiste: nenhum enviarArquivo e 1 linha "arquivo desistiu (o texto nao saiu em 10 min)"; o texto saindo depois, o arquivo nao vai (a fila esvaziou)', async () => {
+  const DESISTIU = 'Telegram: arquivo desistiu (o texto nao saiu em 10 min)';
+  const h = montar({ canalPrincipal: 'telegram' });
+  comArquivo(h);
+  const [arq] = arquivosDe('arq.pdf');
+  // a resposta (nao o aviso: o aviso sai da fila "dono no PC" quando o envio quebrado para de renovar o modo rua), como o
+  // T17b 4 de porteiro-telegram.test.mjs
+  const u = await respostaComAnexos(h, [arq]);
+  // so neste teste: o enviar falha (502: a aba fica na fila do canal) enquanto `preso`; grava a chamada como o duble
+  const enviar = h.tg.enviar;
+  let preso = true;
+  h.tg.enviar = async (pedido) => {
+    if (!preso) return enviar(pedido);
+    h.tg.chamadas.push({ metodo: 'enviar', args: [pedido] });
+    return { ok: false, erro: 'HTTP 502', codigo: 502 };
+  };
+  await h.p.esperarTelegram(15000);
+  assert.ok(h.tg.de('enviar').length >= 1, 'o texto tentou');
+  assert.deepEqual(pedidosArq(h), [], 'o arquivo espera o texto');
+  assert.equal(contaLog(h, DESISTIU), 0, 'ainda no prazo');
+  h.t += 10 * MIN;
+  await h.p.esperarTelegram(15000);
+  assert.equal(contaLog(h, DESISTIU), 1, logs(h).join('\n'));
+  assert.deepEqual(pedidosArq(h), [], 'desistiu: nenhum enviarArquivo');
+  preso = false;
+  h.tg.zerar();
+  for (let i = 0; i < 3; i++) await h.p.esperarTelegram(15000);
+  assert.ok(h.tg.de('enviar').some((c) => c.args[0].responderA === mid(u)), `o texto saiu: ${JSON.stringify(h.tg.chamadas.map((c) => c.metodo))}`);
+  assert.deepEqual(pedidosArq(h), [], 'o texto saiu e o arquivo nao vai: a fila esvaziou');
+  assert.equal(contaLog(h, DESISTIU), 1, logs(h).join('\n'));
 });

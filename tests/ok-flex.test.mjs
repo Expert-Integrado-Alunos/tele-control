@@ -414,11 +414,13 @@ async function cenario(texto, { cita = true, tipo, transcription } = {}) {
 
 const MARKER = (cod) => ({ [SID]: { at: T0 + 2 * MIN, k: 'whatsapp', trecho: `${cod}: Publicar o site v2 em producao`, usos: 0 } });
 const RESULTADO_OK = (cod) => ({ status: 'ok', codigo: cod, tipo: 'publicacao', acao: 'Publicar o site v2 em producao', destinatarios: null, hora: '16:01' });
-const SEM_RESPOSTA = { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [] };
-const IGNORADA = (resp, texto) => ({
+// T49: o pendente de pedido que nao e de permissao traz o naTela (com o codigo do pedido)
+const SEM_RESPOSTA = (cod) => ({ status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [], naTela: okMod.NA_TELA(cod) });
+const IGNORADA = (resp, texto, cod) => ({
   status: 'pendente',
   motivo: `nenhuma resposta decide; ignoradas: ${texto === null ? 'audio sem transcricao' : `"${texto}"`} (16:01)`,
   ignoradas: [{ providerMsgId: resp.provider, hora: '16:01', texto }],
+  naTela: okMod.NA_TELA(cod),
 });
 
 // OK concedido como hoje: uso unico, reacao no "sim" e o marker da trava de publicacao.
@@ -454,19 +456,19 @@ test('T7g 100. verificar: citando decide pela regra da citada (mundo fechado); "
 
   // citando, com palavra fora do vocabulario: pendente, ela nas ignoradas, nada gravado
   const objeto = await cenario('Sim, pode publicar o site novo.');
-  assert.deepEqual(objeto.r, IGNORADA(objeto.resp, 'Sim, pode publicar o site novo.'), 'com objeto');
+  assert.deepEqual(objeto.r, IGNORADA(objeto.resp, 'Sim, pode publicar o site novo.', objeto.cod), 'com objeto');
   semEfeito(objeto, 'com objeto');
 
   // solto (1 pedido aberto, o pedido como ultima mensagem dos agentes): "beleza" nao decide (a regra de hoje)
   const beleza = await cenario('beleza', { cita: false });
-  assert.deepEqual(beleza.r, SEM_RESPOSTA, 'beleza solto');
+  assert.deepEqual(beleza.r, SEM_RESPOSTA(beleza.cod), 'beleza solto');
   semEfeito(beleza, 'beleza solto');
   // controle: na mesma posicao, a frase da lista de hoje decide solta
   concedido(await cenario('pode mandar', { cita: false }), 'pode mandar', 'pode mandar solto');
 
   // "pode mandar amanha" citando = pendente com ela nas ignoradas
   const amanha = await cenario('pode mandar amanhã');
-  assert.deepEqual(amanha.r, IGNORADA(amanha.resp, 'pode mandar amanhã'), 'amanha');
+  assert.deepEqual(amanha.r, IGNORADA(amanha.resp, 'pode mandar amanhã', amanha.cod), 'amanha');
   semEfeito(amanha, 'amanha');
 
   // "Nao, espera." citando = recusado
@@ -474,7 +476,7 @@ test('T7g 100. verificar: citando decide pela regra da citada (mundo fechado); "
 
   // "Nao, pode mandar." citando = pendente (ambiguo), nas ignoradas
   const ambigua = await cenario('Não, pode mandar.');
-  assert.deepEqual(ambigua.r, IGNORADA(ambigua.resp, 'Não, pode mandar.'), 'nao, pode mandar');
+  assert.deepEqual(ambigua.r, IGNORADA(ambigua.resp, 'Não, pode mandar.', ambigua.cod), 'nao, pode mandar');
   semEfeito(ambigua, 'nao, pode mandar');
 });
 
@@ -532,7 +534,7 @@ test('T7g 101. audio e emoji: a fala transcrita citando = ok (o marcador do cont
   concedido(audio, 'Pode mandar, sem problema.', 'audio citando');
   // audio ainda sem transcricao: o marcador nunca vira texto ("audio sem transcricao" nas ignoradas)
   const vazio = await cenario('[audio]', { tipo: 'ptt', transcription: null });
-  assert.deepEqual(vazio.r, IGNORADA(vazio.resp, null), 'ptt sem transcricao');
+  assert.deepEqual(vazio.r, IGNORADA(vazio.resp, null, vazio.cod), 'ptt sem transcricao');
   semEfeito(vazio, 'ptt sem transcricao');
   // revisao da v2: o audio SOLTO tambem e lido pelo textoDaMensagem (1 pedido aberto, o pedido como ultima mensagem dos
   // agentes); o que decide e a regra de hoje: "Sim." falado = ok, "Nao." falado = recusado, "beleza" falado = pendente
@@ -540,13 +542,13 @@ test('T7g 101. audio e emoji: a fala transcrita citando = ok (o marcador do cont
   concedido(await cenario('[audio]', { cita: false, tipo: 'audio', transcription: 'Pode mandar.' }), 'Pode mandar.', 'audio solto');
   recusado(await cenario('[audio]', { cita: false, tipo: 'ptt', transcription: 'Não.' }), 'Não.', 'ptt solto nao');
   const belezaFalado = await cenario('[audio]', { cita: false, tipo: 'ptt', transcription: 'beleza' });
-  assert.deepEqual(belezaFalado.r, SEM_RESPOSTA, 'beleza falado solto');
+  assert.deepEqual(belezaFalado.r, SEM_RESPOSTA(belezaFalado.cod), 'beleza falado solto');
   semEfeito(belezaFalado, 'beleza falado solto');
 
   concedido(await cenario(POLEGAR), POLEGAR, 'polegar citando');
   // solto: 1 pedido aberto, o pedido como ultima mensagem dos agentes; o polegar nao decide solto (a regra de hoje)
   const solto = await cenario(POLEGAR, { cita: false });
-  assert.deepEqual(solto.r, SEM_RESPOSTA, 'polegar solto');
+  assert.deepEqual(solto.r, SEM_RESPOSTA(solto.cod), 'polegar solto');
   semEfeito(solto, 'polegar solto');
 
   recusado(await cenario('\u{1F44E}'), '\u{1F44E}', 'polegar pra baixo citando');

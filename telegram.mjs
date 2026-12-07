@@ -5,10 +5,11 @@
 // config.json). A chave nunca aparece em retorno, erro lancado ou texto de erro (nem a URL com ela): tudo passa pelo
 // limpar. Envio, edicao, apagar, fixar/desafixar (T37a) e resposta de toque saem numa fila propria, 1 por vez, com
 // pelo menos intervaloMs entre o inicio de uma e o da seguinte (limite do Telegram por chat); leitura, getMe, download
-// e comandos ficam fora.
+// e comandos ficam fora. O envio de ARQUIVO (T47) tambem fica fora dessa fila (um upload grande nao segura o texto),
+// numa fila so dos uploads, 1 por vez.
 // Contrato: PLANO-TELEGRAM.md ("Contratos", T1). Formato do texto: lib/formato-tg.mjs.
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, extname } from 'node:path';
+import { mkdirSync, openAsBlob, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname } from 'node:path';
 
 const API = 'https://api.telegram.org';
 const PRAZO_MS = 30000;
@@ -16,6 +17,8 @@ const PRAZO_DOWNLOAD_MS = 120000;
 const PRAZO_VOZ_MS = 60000; // T17a: o sendVoice sobe o arquivo inteiro
 const MAX_LEGENDA = 1024; // caption do sendVoice: ate 1024
 const MAX_ARQUIVO = 20 * 1024 * 1024; // getFile so serve ate 20 MB
+const MAX_ENVIO_ARQUIVO = 50 * 1024 * 1024; // T47: sendDocument/sendVideo por multipart, ate 50 MB
+const PRAZO_ARQUIVO_MS = 10 * 60 * 1000; // T47: o upload de ate 50 MB
 const MAX_DADOS = 64; // callback_data: 1 a 64 bytes
 const MAX_URL = 300; // T37a: botao de link, so https:// e ate 300
 const RE_URL_BOTAO = /^https:\/\/\S+$/;
@@ -302,6 +305,57 @@ export function criarTelegram({ token, chatId, fetch = globalThis.fetch, dormir 
   }
 
   /**
+   * T47 (PLANO-TELEGRAM.md, "T47", contrato 3): um ARQUIVO do PC no chat do dono, multipart. `.mp4` (qualquer caixa) =
+   * sendVideo (campo video, supports_streaming); o resto = sendDocument (campo document). `nome` = o nome mostrado (sem
+   * ele, o do arquivo); `legenda` = caption (cortada em 1024); `responderA` e `silencioso` como no enviarVoz. Le por
+   * fs.openAsBlob (o arquivo nao entra inteiro na memoria). Confere SEM rede: sem caminho; nao existe ou nao e arquivo
+   * comum (motivo 'sumiu'); vazio ('vazio'); acima de 50 MB ('grande'). FORA da fila do adaptador, numa fila so dos
+   * uploads (1 por vez), prazo de 10 min. Nunca lanca: {ok:true, messageId, bytes} | {ok:false, erro, motivo?} |
+   * {ok:false, erro, codigo, incerto?, esperarS?} (a chave nunca no erro).
+   */
+  let caudaArquivos = Promise.resolve();
+  async function enviarArquivo({ caminho, nome, legenda, responderA, silencioso } = {}) {
+    if (typeof caminho !== 'string' || caminho === '') return { ok: false, erro: 'enviarArquivo: sem caminho' };
+    const sumiu = { ok: false, erro: 'enviarArquivo: arquivo nao encontrado', motivo: 'sumiu' };
+    let st = null;
+    try {
+      st = statSync(caminho);
+    } catch {
+      st = null;
+    }
+    if (!st || !st.isFile()) return sumiu;
+    if (st.size === 0) return { ok: false, erro: 'enviarArquivo: arquivo vazio', motivo: 'vazio' };
+    if (st.size > MAX_ENVIO_ARQUIVO) return { ok: false, erro: 'enviarArquivo: passa de 50 MB', motivo: 'grande' };
+    const bytes = st.size;
+    const mostrado = typeof nome === 'string' && nome !== '' ? nome : basename(caminho);
+    const video = extname(caminho).toLowerCase() === '.mp4';
+    const citar = responderA ? idMensagem(responderA) : null;
+    const vez = caudaArquivos.then(async () => {
+      try {
+        let blob;
+        try {
+          blob = await openAsBlob(caminho);
+        } catch {
+          return sumiu;
+        }
+        const corpo = new FormData();
+        corpo.append('chat_id', String(chatId));
+        corpo.append(video ? 'video' : 'document', blob, mostrado);
+        if (video) corpo.append('supports_streaming', 'true');
+        if (typeof legenda === 'string' && legenda !== '') corpo.append('caption', cortar(legenda, MAX_LEGENDA));
+        corpo.append('disable_notification', String(silencioso === true));
+        if (citar) corpo.append('reply_parameters', JSON.stringify({ message_id: citar, allow_sending_without_reply: true }));
+        const r = await chamar(video ? 'sendVideo' : 'sendDocument', corpo, PRAZO_ARQUIVO_MS);
+        return r.ok ? { ok: true, messageId: r.result?.message_id, bytes } : publico(r);
+      } catch (e) {
+        return { ok: false, erro: textoErro('enviarArquivo', e) };
+      }
+    });
+    caudaArquivos = vez.then(() => undefined, () => undefined);
+    return vez;
+  }
+
+  /**
    * T7b1a: edita uma mensagem de texto puro (editMessageText sem parse_mode, texto intacto). Sem botoes = a mensagem
    * fica sem botoes. "message is not modified" = ok. Na fila. Nunca lanca: {ok:true} | {ok:false, erro, codigo, esperarS?}.
    */
@@ -381,6 +435,22 @@ export function criarTelegram({ token, chatId, fetch = globalThis.fetch, dormir 
     if (texto != null && String(texto) !== '') corpo.text = cortar(String(texto), MAX_TOQUE);
     return naFila('responderToque', async () => {
       const r = await chamar('answerCallbackQuery', corpo);
+      return r.ok ? { ok: true } : publico(r);
+    });
+  }
+
+  /**
+   * T46: a reacao `emoji` em cima de uma mensagem do chat do dono (setMessageReaction; o Telegram so aceita os emojis da
+   * lista fechada do Bot API). Na fila. `messageId` que nao e inteiro positivo ou `emoji` que nao e texto nao vazio =
+   * {ok:false, erro} sem chamar a rede. Nunca lanca: {ok:true} | {ok:false, erro, codigo, incerto?, esperarS?}.
+   */
+  async function reagir(messageId, emoji) {
+    const id = idMensagem(messageId);
+    if (!id) return { ok: false, erro: 'reagir: sem message_id' };
+    if (typeof emoji !== 'string' || !emoji.trim()) return { ok: false, erro: 'reagir: sem emoji' };
+    const corpo = { chat_id: chatId, message_id: id, reaction: [{ type: 'emoji', emoji }] };
+    return naFila('reagir', async () => {
+      const r = await chamar('setMessageReaction', corpo);
       return r.ok ? { ok: true } : publico(r);
     });
   }
@@ -473,7 +543,7 @@ export function criarTelegram({ token, chatId, fetch = globalThis.fetch, dormir 
   }
 
   return {
-    enviar, enviarTexto, enviarVoz, editar, editarTexto, editarBotoes, apagar, fixar, desafixar, responderToque, lerAtualizacoes,
+    enviar, enviarTexto, enviarVoz, enviarArquivo, editar, editarTexto, editarBotoes, apagar, fixar, desafixar, responderToque, reagir, lerAtualizacoes,
     espiar, baixar, definirComandos, quemSou, limpar,
   };
 }

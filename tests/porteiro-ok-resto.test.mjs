@@ -401,7 +401,7 @@ test('T7b2b 87e (revisao da etapa D, item 15; T30). texto que nao e "sim"/"nao" 
     const u = msgTg(h, texto, { respondeA: msgDoOk(h) });
     await lerTg(h, [u]);
     assert.ok(!linhasSistema(h).includes(TXT.okBotoes), texto);
-    assert.deepEqual(h.entregas.map((p) => [p.sessionId, p.texto, p.nota]), [['S1', texto, `Comentário em cima do pedido de OK ABC234: não é resposta ao OK; o OK só vale pelo botão e segue pendente.`]], `${texto}: pra aba do pedido`);
+    assert.deepEqual(h.entregas.map((p) => [p.sessionId, p.texto, p.nota]), [['S1', texto, `Comentário em cima do pedido de OK ABC234: não é resposta ao OK; pelo Telegram o OK só vale pelo botão e segue pendente.`]], `${texto}: pra aba do pedido`);
     assert.deepEqual(apagadas(h), [], `${texto}: a mensagem dele fica`);
   }
   // OK desligado com uma entrada aberta no estado (o OK foi desligado depois): o roteamento de hoje

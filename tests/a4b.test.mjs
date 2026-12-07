@@ -62,7 +62,7 @@ const TOQUE = {
 };
 
 const fimWpp = (D, id = ID_WPP) => `Veio do número ${D.de} no grupo do WhatsApp, conferido pelo porteiro (id ${id}). A sua próxima resposta volta pro grupo sozinha, mas lá só chegam a 1ª frase depois da linha de citação e a pergunta (o resto, só se ${D.ele} pedir detalhe). Então: 1 frase do que aconteceu e, se precisar ${D.dele}, o bloco 🔴 **DECISÃO:** com as opções A) / B).`;
-const fimTg = (D, id = 'tg-u5001') => `Veio do Telegram ${D.de}, conferido pelo porteiro (id ${id}). A sua próxima resposta volta pro Telegram sozinha, mas lá só aparecem a 1ª frase depois da linha de citação e a pergunta (o texto inteiro, só quando ${D.ele} toca em Mais informações ou pede detalhe). Então: 1 frase do que aconteceu e, se precisar de uma escolha ${D.dele}, o bloco 🔴 **DECISÃO:** com as opções A) / B): elas viram botões.`;
+const fimTg = (D, id = 'tg-u5001') => `Veio do Telegram ${D.de}, conferido pelo porteiro (id ${id}). A sua próxima resposta volta pro Telegram sozinha, mas lá só aparecem a 1ª frase depois da linha de citação e a pergunta (o texto inteiro, só quando ${D.ele} toca em Mais informações ou pede detalhe). Então: 1 frase do que aconteceu e, se precisar de uma escolha ${D.dele}, o bloco 🔴 **DECISÃO:** com as opções A) / B): elas viram botões. Arquivo pra ${D.ele}: uma linha só com "Anexo: <caminho completo do arquivo>" na resposta (até 5 arquivos, 50 MB cada); o controle manda o arquivo no chat, não suba em outro serviço pra mandar link.`;
 const fimOk = (D, id, reforco) => `Veio do toque ${D.de} no botão Sim ou Não do pedido de OK (Telegram), conferido pelo porteiro (id ${id}).${reforco ? '' : ' Rode o verificar da nota antes de agir.'} A sua próxima resposta volta pro Telegram sozinha: 1 frase do que aconteceu e, se precisar de uma escolha ${D.dele}, o bloco 🔴 **DECISÃO:** com as opções A) / B).`;
 
 const recadoWpp = (D) => [
@@ -314,4 +314,36 @@ test('A4b 10. lib/formato-tg.mjs: o lerFinal tira do contexto a 1a linha de cita
   assert.equal(sem('> Telegram da Ana (12:50): «oi»\n\nFeito.'), 'Feito.');
   assert.equal(sem('  > WhatsApp de Sam (12:50): «oi»\nFeito.\n> Telegram do dono (12:51): «e?»'), 'Feito.');
   assert.equal(sem('> Telegram dos Davi (12:50): «oi»\nFeito.'), '> Telegram dos Davi (12:50): «oi»\nFeito.');
+});
+
+// ---------- T47: a frase da linha "Anexo:" no fim do Telegram ----------
+
+// T47 (PLANO-TELEGRAM.md "## T47", Contrato 5): a frase nova do fimRecadoTg segue o dono do config como o resto do fim.
+test('T47 R2. dona no config ("da Ana"): a frase da linha "Anexo:" sai "Arquivo pra ela", concordando com "quando ela toca" e "uma escolha dela"; sem artigo = o nome; nunca "pra ele" pra ela', () => {
+  const ana = config.donoDoConfig({ dono: { nome: 'Ana', artigo: 'a' } }, { fusoMaquina: 'Asia/Tokyo' });
+  for (const reforco of [false, true]) {
+    const fim = montar({ ...PEDIDO_TG, reforco }, ana).split('\n').at(-1);
+    assert.equal(fim, fimTg(F_ANA), `reforco ${reforco}`);
+    assert.ok(fim.includes('quando ela toca') && fim.includes('uma escolha dela'), fim);
+    assert.ok(fim.includes(' Arquivo pra ela: uma linha só com "Anexo: <caminho completo do arquivo>" na resposta (até 5 arquivos, 50 MB cada);'), fim);
+    assert.ok(!fim.includes('pra ele') && !fim.includes(' ele ') && !fim.includes('dele'), fim);
+  }
+  const sam = montar(PEDIDO_TG, config.donoDoConfig({ dono: { nome: 'Sam' } }, { fusoMaquina: 'Asia/Tokyo' })).split('\n').at(-1);
+  assert.ok(sam.includes('quando Sam toca') && sam.includes(' Arquivo pra Sam: uma linha só com "Anexo:'), sam);
+});
+
+// ---------- T50: o rotulo da ligacao de voz ----------
+
+// T50 (PLANO-TELEGRAM.md "## T50", item 5): o recado da ligacao manda a aba abrir com "> Ligação do <dono> (HH:MM):
+// «...»"; sem o rotulo no temLinhaDoDono, a conferencia da entrega mandaria reforco a toa. Par gemeo: "Ligação pro".
+test('T50 F1. temLinhaDoDono aceita o rotulo "Ligação do|da|de <nome> (" de qualquer nome; gemeo: "Ligação pro Davi (" nao casa; os casos de hoje seguem', () => {
+  const tem = formato.temLinhaDoDono;
+  for (const t of ['> Ligação do Davi (23:41): «x»', '> Ligação da Ana (23:41): «x»', '> Ligação de Sam (23:41): «x»', '> Ligação do dono (23:41): «x»', 'Feito.\n> Ligação do Davi (23:41): «x»\nMais nada.', 'Respondi a Ligação da Ana (23:41) agora']) {
+    assert.equal(tem(t), true, t);
+  }
+  for (const t of ['> Ligação pro Davi (23:41): «x»', '> Ligação dos Davi (23:41): «x»', '> Ligação do Davi(23:41): «x»', '> Ligação (23:41): «x»', 'Ligação do Davi']) {
+    assert.equal(tem(t), false, t);
+  }
+  for (const l of LINHAS_DO_DONO) assert.equal(tem(l), true, `de hoje: ${l}`);
+  for (const l of NAO_SAO) assert.equal(tem(l), false, `de hoje: ${l}`);
 });

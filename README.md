@@ -1,4 +1,4 @@
-> **Publicado pela Expert Integrado — versão 2026-11-30-143992d.** Cópia pública de `tele-control`, gerada automaticamente a partir da fonte interna (sem histórico) pelo robô publicador. Issues e pull requests aqui não são acompanhados; contato em expertintegrado.com.br.
+> **Publicado pela Expert Integrado — versão 2026-12-07-b5ed690.** Cópia pública de `tele-control`, gerada automaticamente a partir da fonte interna (sem histórico) pelo robô publicador. Issues e pull requests aqui não são acompanhados; contato em expertintegrado.com.br.
 
 # Tele Control — as abas do Claude Code do seu PC, controladas pelo celular
 
@@ -22,13 +22,24 @@ escondida do Claude Code que descobre de qual conversa é o assunto e entrega l�
   que espera por você, `/central` reabre a central e `/rua`, `/modo` e `/voz` mostram cada ajuste com o botão de
   trocar. Quando uma ação tem efeito fora do PC (mandar mensagem para
   alguém, publicar, pagar, apagar), a central pede o seu OK numa mensagem com os botões **Sim** e **Não** e só age
-  depois do Sim.
+  depois do Sim. Se você estiver no computador, o OK digitado direto na conversa vale igual, e o pedido some do
+  Telegram.
 - **A central**: recebe o que chega sem citar, acha a conversa dona do assunto e repassa. Também reabre uma conversa
   fechada (ou abre uma nova) numa das suas pastas de projeto, a pedido seu pelo celular.
 - **Áudio** (opcional): com a transcrição ligada, o áudio que você manda vira texto no próprio PC (faster-whisper)
   antes de entrar na conversa. Sem ela, mande por escrito.
 - **Resposta em voz** (opcional): quando você fala por áudio, a resposta também chega em áudio. Vem ligada; para
   desligar, ponha `"voz": false` dentro de `telegram` na configuração.
+- **Sinal de lido**: assim que o Tele Control lê a sua mensagem (texto, áudio ou arquivo), ele põe um 👀 em cima dela,
+  antes de transcrever ou entregar. Você sabe na hora que chegou. Vem ligado; para desligar, ponha `"lido": false`
+  dentro de `telegram` na configuração.
+- **Arquivo direto no chat**: quando uma conversa precisa te entregar um arquivo do PC (relatório, vídeo, planilha), ela
+  escreve na resposta uma linha só com `Anexo: <caminho completo do arquivo>` e o Tele Control manda o arquivo no
+  Telegram, logo depois do texto (até 5 por resposta, 50 MB cada, que é o limite do Telegram para robôs). Vídeo `.mp4`
+  chega como vídeo; o resto, como documento. Arquivo que não foi vira uma linha dizendo o motivo.
+- **Conta e limites no painel**: se o Claude Monitor está instalado no PC, a 1ª linha do `/painel` mostra a conta do
+  Claude em uso, o limite de 5 horas e o semanal, cada um com o percentual e a hora em que zera. Sem o Monitor, a linha
+  não aparece. Para desligar, ponha `"conta": false` dentro de `painel` na configuração.
 - **Conversa resolvida**: quando o assunto com uma conversa se resolve, o Tele Control apaga do Telegram a mensagem do
   robô e a sua (texto e áudio), ou mantém tudo e só tira os botões. Você escolhe na instalação.
 
@@ -93,7 +104,10 @@ com o que ficou ligado e como desligar. Rodar `/instalar` de novo é seguro: cad
   | `central.modoPermissao` | central Cuidadosa ou Livre | `pedir` ou `sozinha` |
   | `transcricao.ligada` | transcrição dos áudios | `true` ou `false` |
   | `telegram.voz` | resposta em voz | `false` desliga |
+  | `telegram.lido` | sinal de lido (👀) em cima da sua mensagem | `false` desliga |
+  | `painel.conta` | conta em uso e limites do Claude no topo do painel (precisa do Claude Monitor) | `false` desliga |
   | `telegram.resolvidas` | conversa resolvida | `apagar` ou `manter` |
+  | `ligacao.ligado`, `ligacao.chavePublica` | recado por ligação de voz: outro sistema seu (telefonia) entrega um pedido assinado e o Tele Control passa pra conversa (comandos `recado-voz` e `recado-voz-resposta`) | desligado por padrão; `true` + a chave pública Ed25519 em base64 |
   | `dono.nome` | como o Tele Control te chama | texto |
 
 - **Desligar** (guarda a configuração): `node instalar.mjs desinstalar`. Para o Tele Control e tira o que ele pôs no

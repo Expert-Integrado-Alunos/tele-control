@@ -23,7 +23,7 @@ import { NUMERO_DONO, NUMERO_ROBO, GRUPO, WHATSAPP } from './lib/dados-whatsapp.
 // dono veio com o relogio em New York) quebrava a conta. Sem TZ = Brasilia, pra este processo e pros filhos.
 process.env.TZ ??= 'America/Sao_Paulo';
 
-const { criarOkWpp, montarMensagemPedido } = okWpp;
+const { criarOkWpp, montarMensagemPedido, NA_TELA } = okWpp; // T49: o pendente de pedido que nao e de permissao traz o naTela
 const OK_WPP = fileURLToPath(new URL('../ok-wpp.mjs', import.meta.url));
 // A variavel da chave de antes (a do dono), montada por pedacos: o nome inteiro e termo proibido na copia aberta, e os
 // testes ainda provam que ela nao conta (A1 11b) e que o filho nunca a herda do ambiente.
@@ -443,7 +443,7 @@ test('T7b1b 74: porteiro parado (duble, lock sem pid vivo, sem lock, estado.json
         assert.deepEqual(h.pedido(cod).verificadoPor, { providerMsgId: resp.provider, texto: 'sim', hora: '16:00' }, rotulo);
         assert.equal(h.chamadasMembros, 1, rotulo);
       } else {
-        assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [IGN] }, rotulo);
+        assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [IGN], naTela: NA_TELA(cod) }, rotulo);
         semEfeito(h, cod, rotulo);
       }
       assert.deepEqual(h.espiadas, [{ offset: OFFSET }], rotulo);
@@ -542,7 +542,7 @@ test('T7b1b 76: prova local nao vale: toque anotado no e.okTg e campo toqueTg no
   }));
   fs.writeFileSync(h.arquivo(cod), JSON.stringify({ ...h.pedido(cod), toqueTg: { ...anotado, messageId: 77 } }, null, 2));
   h.tg = []; // o servidor do Telegram nao tem toque nenhum
-  assert.deepEqual(await ok.verificar(cod), { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [] });
+  assert.deepEqual(await ok.verificar(cod), { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [], naTela: NA_TELA(cod) });
   assert.deepEqual(h.espiadas, [{ offset: OFFSET }]);
   semEfeito(h, cod, 'prova local');
 });
@@ -557,12 +557,12 @@ test('T7b1b 77: toque do pedido B no espiar do A nao conta; forjados nao confere
     h.t = T0 + MIN;
     // toque valido do B: nao e deste pedido (nem ignorada: e de outro codigo)
     h.tg = [toque(h, b.cod, 'sim', { updateId: 501 })];
-    assert.deepEqual(await a.ok.verificar(a.cod), { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [] });
+    assert.deepEqual(await a.ok.verificar(a.cod), { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [], naTela: NA_TELA(a.cod) });
     semEfeito(h, a.cod, 'toque do B');
     assert.equal(h.pedido(b.cod).status, 'pendente', 'o verificar do A nunca mexe no B');
     // Mais informacoes valido do A: nao e Sim nem Nao, nao conta
     h.tg = [toque(h, a.cod, 'info', { updateId: 502 })];
-    assert.deepEqual(await a.ok.verificar(a.cod), { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [] });
+    assert.deepEqual(await a.ok.verificar(a.cod), { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [], naTela: NA_TELA(a.cod) });
     // forjados com os dados do A: cada um nas ignoradas com o motivo do conferirToque (nunca com a acao)
     const forjados = [
       ['texto e teclado do B com os dados do A', { pedido: h.pedido(b.cod), dados: `k:${a.cod}:s` }, 'texto da mensagem nao confere com o pedido'],
@@ -577,7 +577,7 @@ test('T7b1b 77: toque do pedido B no espiar do A nao conta; forjados nao confere
       h.tg = [toque(h, a.cod, 'sim', { updateId: id, ...o })];
       const r = await a.ok.verificar(a.cod);
       assert.deepEqual(r, {
-        status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [{ canal: 'telegram', updateId: id, motivo: `toque do Telegram nao confere: ${motivo}` }],
+        status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [{ canal: 'telegram', updateId: id, motivo: `toque do Telegram nao confere: ${motivo}` }], naTela: NA_TELA(a.cod),
       }, nome);
       assert.doesNotMatch(JSON.stringify(r), /site A/, nome);
       semEfeito(h, a.cod, nome);
@@ -661,7 +661,7 @@ test('T7b1b 79: espiar falha (rede, 429, 409 nas 3, resposta que nao e lista) = 
         assert.deepEqual(h.markers()[SID], { at: T0 + MIN, k: 'whatsapp', trecho: `${cod}: ${ACAO}`, usos: 0 }, rotulo);
         assert.deepEqual(h.reacoes, [{ messageId: resp.id, emoji: '✅' }], rotulo);
       } else {
-        assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [IGN_LEITURA] }, rotulo);
+        assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [IGN_LEITURA], naTela: NA_TELA(cod) }, rotulo);
         semEfeito(h, cod, rotulo);
       }
       assert.equal(h.espiadas.length, nEspiadas, rotulo);
@@ -709,7 +709,7 @@ test('T7b1b 79: estado.json sem tg.offset (ausente, nao inteiro ou < 1) = espiar
         assert.deepEqual(r, { status: 'ok', codigo: cod, tipo: 'publicacao', acao: ACAO, destinatarios: null, hora: '16:00', ignoradas: [IGN_LEITURA] }, rotulo);
         assert.equal(h.markers()[SID].k, 'whatsapp', rotulo);
       } else {
-        assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [IGN_LEITURA] }, rotulo);
+        assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [IGN_LEITURA], naTela: NA_TELA(cod) }, rotulo);
       }
       assert.deepEqual(h.espiadas, [], rotulo);
       const linhas = h.logTg();
@@ -725,7 +725,7 @@ test('T7b1b 79: OK pelo Telegram desligado (tgOk null) = o ramo nao existe; pedi
   for (const [nome, extra, telegram] of [['ligado', {}, true], ['desligado (null)', { tgOk: null }, false], ['sem tgOk', { tgOk: undefined }, false]]) {
     const h = montar();
     const r = await h.ok(extra).pedir({ tipo: 'crm', acao: 'Mover o deal 123 (Ana) pra **Ganho**' });
-    assert.deepEqual(r, { status: 'pedido', codigo: r.codigo, expiraEm: iso(T0 + 30 * MIN), hora: '16:30', telegram }, nome);
+    assert.deepEqual(r, { status: 'pedido', codigo: r.codigo, expiraEm: iso(T0 + 30 * MIN), hora: '16:30', telegram, naTela: NA_TELA(r.codigo) }, nome);
     assert.deepEqual(h.enviados.map((e) => e.texto), [TEXTO], nome);
     assert.equal(montarMensagemPedido({ titulo: 'Faro', tipo: 'crm', destinatarios: null, acao: 'Mover o deal 123 (Ana) pra **Ganho**', hora: '16:30' }), TEXTO, nome);
     assert.deepEqual(Object.keys(h.pedido(r.codigo)), CHAVES, nome);
@@ -747,7 +747,7 @@ test('T7b1b 79: OK pelo Telegram desligado (tgOk null) = o ramo nao existe; pedi
       assert.deepEqual(r, { status: 'ok', codigo: cod, tipo: 'publicacao', acao: ACAO, destinatarios: null, hora: '16:00' });
       assert.equal(h.markers()[SID].k, 'whatsapp');
     } else {
-      assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [] });
+      assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [], naTela: NA_TELA(cod) });
     }
     assert.deepEqual(h.espiadas, []);
     assert.deepEqual(h.logTg(), []);
@@ -831,7 +831,7 @@ test('T7b1b 79: CLI: o main liga o ramo do Telegram so com telegram.ok.ligado e 
     // o WhatsApp de hoje decide: sem ~/.claude.json os membros falham = pendente passageiro (exit 2); com o ramo ligado, a
     // leitura do Telegram que faltou (sem offset) fica nas ignoradas
     assert.equal(v.status, 2, `${nome}: ${v.stderr}`);
-    assert.deepEqual(JSON.parse(v.stdout), { status: 'pendente', motivo: 'nao consegui conferir os membros agora; tenta de novo', ignoradas: temLinha ? [IGN_LEITURA] : [] }, nome);
+    assert.deepEqual(JSON.parse(v.stdout), { status: 'pendente', motivo: 'nao consegui conferir os membros agora; tenta de novo', ignoradas: temLinha ? [IGN_LEITURA] : [], naTela: NA_TELA(cod) }, nome);
     assert.doesNotMatch(v.stderr, /REDE-TENTADA/, nome);
     const linhas = h.logTg();
     assert.deepEqual(linhas.map((l) => l.replace(/^\S+ /, '')), temLinha ? ['ok-wpp: telegram: sem o offset do porteiro no estado.json; segui pelo WhatsApp'] : [], nome);
@@ -1206,7 +1206,7 @@ test('T7b1b 79 (CLI pedir): "telegram" true so com telegram.ok.ligado e a chave;
     const v = spawnSync(process.execPath, ['--import', pathToFileURL(stub).href, OK_WPP, 'pedir', '--tipo', 'crm', '--acao', ACAO_CLI], { env, encoding: 'utf8' });
     assert.equal(v.status, 0, `${nome}: ${v.stdout} ${v.stderr}`);
     const r = JSON.parse(v.stdout);
-    assert.deepEqual(r, { status: 'pedido', codigo: r.codigo, expiraEm: r.expiraEm, hora: horaBRT(r.expiraEm), telegram }, nome);
+    assert.deepEqual(r, { status: 'pedido', codigo: r.codigo, expiraEm: r.expiraEm, hora: horaBRT(r.expiraEm), telegram, naTela: NA_TELA(r.codigo) }, nome);
     assert.match(r.codigo, RE_COD, nome);
     assert.doesNotMatch(v.stderr, /REDE-TENTADA/, nome);
     assert.ok(!`${v.stdout}${v.stderr}${h.log()}`.includes(CHAVE), `${nome}: a chave nunca sai`);
@@ -1256,7 +1256,7 @@ test('T7b1b 74 (relogio): estado.json gravado 10 s no FUTURO = porteiro parado (
       assert.equal(h.markers()[SID].k, 'whatsapp', rotulo);
       assert.deepEqual(h.reacoes, [{ messageId: resp.id, emoji: '✅' }], rotulo);
     } else {
-      assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [IGN] }, rotulo);
+      assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [IGN], naTela: NA_TELA(cod) }, rotulo);
       semEfeito(h, cod, rotulo);
     }
   }
@@ -1303,6 +1303,7 @@ test('T7i 119: o toque relido com a mensagem SEM teclado (o porteiro tirou os bo
   assert.deepEqual(await ok.verificar(cod), {
     status: 'pendente', motivo: 'sem resposta do dono ainda',
     ignoradas: [{ canal: 'telegram', updateId: 503, motivo: 'toque do Telegram nao confere: botoes da mensagem nao conferem com o pedido' }],
+    naTela: NA_TELA(cod),
   });
   semEfeito(h, cod, 'teclado trocado');
 });
@@ -1467,6 +1468,7 @@ test('A1 11c. tgOkPreguicoso devolve {espiar, botId, chatDono} (chatDono = o cha
     assert.deepEqual(r, {
       status: 'pendente', motivo: 'sem resposta do dono ainda',
       ignoradas: [{ canal: 'telegram', updateId: 502, motivo: `toque do Telegram nao confere: ${motivo}` }],
+      naTela: NA_TELA(cod),
     }, rotulo);
     semEfeito(h, cod, rotulo);
   }
@@ -1489,12 +1491,12 @@ test('A1 11c. tgOkPreguicoso devolve {espiar, botId, chatDono} (chatDono = o cha
   }
   {
     const { h, cod, r } = await verificarCom({ botId: BOT, chatDono: 42 }, [travaDe(DONO)]);
-    assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [] }, 'trava do chat de antes com o dono 42');
+    assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [], naTela: NA_TELA(cod) }, 'trava do chat de antes com o dono 42');
     semEfeito(h, cod, 'trava do chat de antes com o dono 42');
   }
   {
-    const { r } = await verificarCom({ botId: BOT }, [travaDe(DONO)]);
-    assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [] }, 'sem chatDono: nem a trava do chat de antes');
+    const { r, cod } = await verificarCom({ botId: BOT }, [travaDe(DONO)]);
+    assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [], naTela: NA_TELA(cod) }, 'sem chatDono: nem a trava do chat de antes');
   }
 });
 
@@ -1552,7 +1554,7 @@ describe('T28 o toque r: no lote do verificar', () => {
       h.tg = [toque(h, cod, 'sim', { updateId: 601, dados: `r:${cod}` })];
       const r = await ok.verificar(cod);
       // o verificar nem conta o toque fora do k: (ignorado calado): continua pendente
-      assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [] });
+      assert.deepEqual(r, { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [], naTela: NA_TELA(cod) });
       semEfeito(h, cod, 'toque r:');
     }
     {
@@ -1632,6 +1634,7 @@ describe('T26a o verificar aceita o Sim tocado na mensagem da aba', () => {
         assert.deepEqual(r, {
           status: 'pendente', motivo: 'sem resposta do dono ainda',
           ignoradas: [{ canal: 'telegram', updateId: id, motivo: 'toque do Telegram nao confere: texto da mensagem nao confere com o pedido' }],
+          naTela: NA_TELA(a.cod),
         }, nome);
         assert.doesNotMatch(JSON.stringify(r), /site A/, nome);
         semEfeito(h, a.cod, nome);

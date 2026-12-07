@@ -573,7 +573,7 @@ test('A2a 12. CLI ok-wpp com o bloco completo: o pedido sai pro grupo do config 
   // sem resposta ainda: membros e leitura pela de envio, nada pela de conferencia
   const v1 = h.rodar(OK_WPP, ['verificar', r.codigo]);
   assert.equal(v1.status, 2, `${v1.stdout} ${v1.stderr}`);
-  assert.deepEqual(JSON.parse(v1.stdout), { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [] });
+  assert.deepEqual(JSON.parse(v1.stdout), { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [], naTela: okWpp.NA_TELA(r.codigo) }); // T49: naTela
   assert.deepEqual(h.chamadas().slice(1).map((c) => [c.url, c.name, c.args]), [
     [URL_B, 'zapi_action', { action: 'group-metadata', instance: INSTANCIA_ENVIO, params: { phone: GRUPO } }],
     [URL_B, 'read', { chat: GRUPO, instance: INSTANCIA_ENVIO, limit: 50 }],
@@ -582,12 +582,12 @@ test('A2a 12. CLI ok-wpp com o bloco completo: o pedido sai pro grupo do config 
   const resposta = (n, de) => ({ id: `uuid-r${n}`, provider_msg_id: `R${n}`, quoted_msg_id: 'PED1', message_type: 'chat', content: 'sim', sender_phone: de, from_me: false, sent_by_agent: false, direction: 'received' });
   h.mexer((e) => { e.leituras[INSTANCIA_ENVIO] = [resposta(1, OUTRO_NUMERO)]; });
   const v2 = h.rodar(OK_WPP, ['verificar', r.codigo]);
-  assert.deepEqual(JSON.parse(v2.stdout), { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [] });
+  assert.deepEqual(JSON.parse(v2.stdout), { status: 'pendente', motivo: 'sem resposta do dono ainda', ignoradas: [], naTela: okWpp.NA_TELA(r.codigo) });
   h.mexer((e) => { e.leituras[INSTANCIA_ENVIO] = [resposta(2, NUMERO_DONO)]; });
   const antes = h.chamadas().length;
   const v3 = h.rodar(OK_WPP, ['verificar', r.codigo]);
   assert.equal(v3.status, 2, `${v3.stdout} ${v3.stderr}`);
-  assert.deepEqual(JSON.parse(v3.stdout), { status: 'pendente', motivo: 'esperando a copia do numero pessoal', ignoradas: [] });
+  assert.deepEqual(JSON.parse(v3.stdout), { status: 'pendente', motivo: 'esperando a copia do numero pessoal', ignoradas: [], naTela: okWpp.NA_TELA(r.codigo) });
   assert.deepEqual(h.chamadas().slice(antes).map((c) => [c.name, c.args.instance]), [
     ['zapi_action', INSTANCIA_ENVIO], ['read', INSTANCIA_ENVIO], ['read', INSTANCIA_CONFERENCIA],
   ]);

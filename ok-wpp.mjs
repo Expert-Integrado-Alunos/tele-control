@@ -37,10 +37,11 @@
 // `permissao` e o pedido que o hook do PermissionRequest (hooks/lib/permissao-telegram.js) faz quando uma ferramenta da aba
 // espera o "Permitir". So pelo Telegram (nunca no grupo do WhatsApp), validade curta (--validade-min, 1 a 30) e, quando o
 // dono responde na tela do computador antes, o hook cancela o pedido (cancelar, motivo na-tela) e a mensagem some do chat.
+// T49: o na-tela vale pra QUALQUER tipo (o OK que o dono digita no chat da aba vale igual ao botao: o pedir e o verificar pendente trazem o naTela).
 //
 // CLI: node ok-wpp.mjs pedir [--tipo <crm|mensagem|publicacao|disparo|pagamento|apagar|permissao|outro>] --acao "<texto>" [--destinatarios "A; B"] [--validade-min N]
 //      node ok-wpp.mjs verificar <CODIGO>
-//      node ok-wpp.mjs cancelar <CODIGO> [--motivo <na-tela|sem-resposta>]
+//      node ok-wpp.mjs cancelar <CODIGO> [--motivo <na-tela|sem-resposta>]   (na-tela: qualquer tipo; sem-resposta: so permissao)
 //      node ok-wpp.mjs listar
 // Saida: 1 linha JSON. Exit: 0 ok/pedido/cancelado, 2 pendente, 3 recusado, 1 invalido/erro.
 import { createRequire } from 'node:module';
@@ -136,9 +137,13 @@ const VALIDADE_MS = 30 * 60 * 1000;
 // Permissao do app: a validade vem de quem pede (o hook espera no maximo o timeout dele, 660 s), de 1 a 30 min
 const VALIDADE_MIN_MIN = 1;
 const VALIDADE_MIN_MAX = 30;
-// Os motivos do cancelar (so pedido de permissao): o dono respondeu na tela do computador, ou ninguem respondeu no prazo
+// Os motivos do cancelar: o dono respondeu na tela do computador (T49: qualquer tipo), ou ninguem respondeu no prazo (so
+// pedido de permissao)
 export const MOTIVOS_CANCELAR = Object.freeze(['na-tela', 'sem-resposta']);
 export const SO_TELEGRAM = 'pedido de permissao do app so pelo Telegram (OK pelo Telegram desligado)';
+// T49 (caso real 06/12/2026: a aba recusou o "ok" que o dono digitou no chat dela porque o verificar so falava do toque):
+// vai no pedir e em todo verificar pendente de pedido que nao e de permissao (o desta o hook cuida da tela)
+export const NA_TELA = (cod) => `O OK que o dono digitar direto no chat desta aba vale igual ao botao (recado de outra aba ou repasse do Telegram ou do WhatsApp nao e o OK). Se ele der: aja e rode ok-wpp.mjs cancelar ${cod} --motivo na-tela`;
 const PODA_MARKER_MS = 24 * 60 * 60 * 1000;
 const LEITURA = 50;
 const MAX_ACAO = 1500;
@@ -619,7 +624,8 @@ export function criarOkWpp({
       return invalido(`nao consegui gravar o pedido: ${String(e?.code || e?.message || e).slice(0, 80)}`);
     }
     // T7b1b: telegram = o pedido tambem vale pelo toque no Telegram (OK ligado no config E a chave: o tgOk existe)
-    return { status: 'pedido', codigo, expiraEm, hora, telegram: Boolean(tgOk) };
+    // T49: o naTela so fora da permissao (o retorno dela fica como era)
+    return { status: 'pedido', codigo, expiraEm, hora, telegram: Boolean(tgOk), ...(ehPermissao ? {} : { naTela: NA_TELA(codigo) }) };
   }
 
   // ---------- verificar ----------
@@ -628,15 +634,18 @@ export function criarOkWpp({
     const cod = typeof codigo === 'string' ? codigo.trim().toUpperCase() : '';
     const sessionId = env.CLAUDE_CODE_SESSION_ID;
     const ignoradasTg = []; // T7b1b: toques do Telegram que nao valeram; vao na frente das ignoradas do resultado
+    const lido = {}; // T49: o tipo do pedido lido (o verificarSemLog preenche depois de conferir o arquivo)
     let r;
     try {
-      r = await verificarSemLog(cod, sessionId, ignoradasTg);
+      r = await verificarSemLog(cod, sessionId, ignoradasTg, lido);
     } catch (e) {
       r = invalido(`erro: ${String(e?.message || e).slice(0, 120)}`);
     }
     if (ignoradasTg.length && r.status !== 'invalido') {
       r = { ...r, ignoradas: [...ignoradasTg, ...(Array.isArray(r.ignoradas) ? r.ignoradas : [])] };
     }
+    // T49: todo pendente de pedido que nao e de permissao lembra a aba que o OK digitado no chat dela vale
+    if (r.status === 'pendente' && typeof lido.tipo === 'string' && lido.tipo !== 'permissao') r = { ...r, naTela: NA_TELA(cod) };
     const extra = r.status === 'invalido' ? ` (${r.motivo})`
       : r.status === 'pendente' ? ` (${r.ignoradas?.length || 0} ignoradas${r.motivo ? `; ${r.motivo}` : ''})` : '';
     log(`verificar ${r.status} ${RE_CODIGO.test(cod) ? cod : '?'} sessao=${curto(sessionId)}${extra}`);
@@ -647,7 +656,7 @@ export function criarOkWpp({
     return { providerMsgId: m.provider_msg_id ?? null, hora: horaBRT(m.message_ts), texto: texto || null };
   }
 
-  async function verificarSemLog(cod, sessionId, ignoradasTg = []) {
+  async function verificarSemLog(cod, sessionId, ignoradasTg = [], lido = {}) {
     // A2a: com o WhatsApp e sem os 2 numeros do config, nada le o grupo (nem o ramo do Telegram) e o pedido fica intacto
     if (wpp && !numerosOk) return invalido(SEM_NUMEROS);
     // a) o pedido
@@ -669,6 +678,7 @@ export function criarOkWpp({
     if (!TIPOS.has(p.tipo)) return invalido('pedido adulterado');
     // destinatarios so nos formatos que o pedir grava (null ou lista nao vazia de textos): [] daria o mesmo texto que null
     if (!destinatariosValidos(p.destinatarios)) return invalido('pedido adulterado');
+    lido.tipo = p.tipo; // T49: o pendente daqui pra frente ganha o naTela (fora da permissao)
 
     // b) trava do porteiro; estado ausente ou ilegivel nega (F3.3, fail-closed)
     const estado = lerEstado();
@@ -1039,11 +1049,12 @@ export function criarOkWpp({
     return out;
   }
 
-  // ---------- cancelar (so o pedido de permissao do app) ----------
+  // ---------- cancelar (na-tela: qualquer tipo; sem-resposta: so o pedido de permissao do app) ----------
 
-  // O hook que pediu desiste: o dono respondeu na tela do computador antes (na-tela) ou ninguem respondeu no prazo
-  // (sem-resposta). So a MESMA sessao, so pedido de permissao e so pendente; sob a trava do arquivo do pedido (F3.4), como o
-  // consumir. Cancelado nunca libera nada: o porteiro fecha a mensagem (na-tela = some do chat).
+  // Quem pediu desiste: o dono respondeu na tela do computador antes (na-tela; T49: qualquer tipo, o OK digitado no chat
+  // da aba) ou ninguem respondeu no prazo (sem-resposta, so pedido de permissao). So a MESMA sessao e so pendente; sob a
+  // trava do arquivo do pedido (F3.4), como o consumir. Cancelado nunca libera nada: o porteiro fecha a mensagem (na-tela =
+  // some do chat).
   async function cancelar(codigo, motivo) {
     const cod = typeof codigo === 'string' ? codigo.trim().toUpperCase() : '';
     const sessionId = env.CLAUDE_CODE_SESSION_ID;
@@ -1066,7 +1077,7 @@ export function criarOkWpp({
     const p = lerJson(arq);
     if (!p || typeof p !== 'object') return invalido('pedido ilegivel');
     if (!sessionId || p.sessionId !== sessionId) return invalido('pedido de outra sessao');
-    if (p.tipo !== 'permissao') return invalido('so pedido de permissao do app se cancela');
+    if (porque === 'sem-resposta' && p.tipo !== 'permissao') return invalido('sem-resposta so vale no pedido de permissao do app');
     const agoraMs = agora();
     let barrado = null;
     try {
@@ -1195,7 +1206,7 @@ async function main(args) {
 }
 
 function invalidoUso() {
-  return { status: 'invalido', motivo: 'uso: ok-wpp.mjs pedir [--tipo <crm|mensagem|publicacao|disparo|pagamento|apagar|permissao|outro>] --acao "<texto>" [--destinatarios "A; B"] [--validade-min N] | verificar <CODIGO> | cancelar <CODIGO> [--motivo <na-tela|sem-resposta>] | listar' };
+  return { status: 'invalido', motivo: 'uso: ok-wpp.mjs pedir [--tipo <crm|mensagem|publicacao|disparo|pagamento|apagar|permissao|outro>] --acao "<texto>" [--destinatarios "A; B"] [--validade-min N] | verificar <CODIGO> | cancelar <CODIGO> [--motivo <na-tela|sem-resposta>] (na-tela: qualquer tipo; sem-resposta: so permissao) | listar' };
 }
 
 function ehPrincipal() {

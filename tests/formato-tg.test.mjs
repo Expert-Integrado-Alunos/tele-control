@@ -2139,3 +2139,130 @@ describe('T39: montarAjustes / botoesAjustes / dadosAjuste / lerDadosAjuste', ()
     assert.deepEqual(lerDadosBotao('p:mv'), { acao: 'modoVsCode' });
   });
 });
+
+// ---------- T45 (PLANO-TELEGRAM.md, "T45"): o Sincronizar deixa a hora com segundos na linha do modo rua ----------
+// Pedido do dono (06/12/2026): «hora com segundos no painel e toque registrado». Com d.sincronizadoEm (ISO do mesmo dia
+// de d.hora) a linha termina com " · sincronizado às HH:MM:SS"; sem o campo, torto ou de outro dia = a linha de antes.
+
+describe('T45. a marca do Sincronizar na linha do modo rua', () => {
+  const HORA = '2026-12-06T14:15:10Z'; // 11:15 em Brasilia
+  const SINC = '2026-12-06T14:14:52Z'; // 11:14:52 em Brasilia
+  const LINHA = 'Modo rua: desligado · atualizado às 11:15 · sincronizado às 11:14:52';
+  const TORTOS = ['2026-12-05T14:14:52Z', 123, '', 'abc', null, {}];
+  const gemeos = (base, montar) => {
+    const sem = montar(base);
+    assert.ok(!sem.html.includes('sincronizado') && !sem.classico.includes('sincronizado'), sem.html);
+    for (const torto of TORTOS) {
+      const com = montar({ ...base, sincronizadoEm: torto });
+      assert.equal(com.html, sem.html, `html: ${JSON.stringify(torto)}`);
+      assert.equal(com.classico, sem.classico, `classico: ${JSON.stringify(torto)}`);
+    }
+  };
+
+  test('T45 P2. montarPainel (modo padrao): a linha leva " · sincronizado às HH:MM:SS" (rich e classico); outro dia e campo torto = a linha de antes, byte a byte', () => {
+    const base = { hora: HORA, modoRua: false };
+    const r = formatoTg.montarPainel({ ...base, sincronizadoEm: SINC });
+    assert.ok(r.html.includes(`<p>${LINHA}</p>`), r.html);
+    assert.equal(r.classico.split('\n')[1], LINHA, r.classico);
+    gemeos(base, (d) => formatoTg.montarPainel(d));
+  });
+
+  test('T45 P3. montarPainelVsCode (d.modo === "vscode"): a mesma marca (rich e classico); outro dia e campo torto = a linha de antes, byte a byte', () => {
+    const base = { modo: 'vscode', hora: HORA, modoRua: false, esperandoN: 0, trabalhandoN: 0, janelas: [] };
+    for (const montar of [formatoTg.montarPainel, formatoTg.montarPainelVsCode]) {
+      const r = montar({ ...base, sincronizadoEm: SINC });
+      assert.ok(r.html.startsWith('<h3>Igual ao VS Code</h3>') && r.html.includes(`<p>${LINHA}</p>`), r.html);
+      assert.ok(r.classico.split('\n').includes(LINHA), r.classico);
+      gemeos(base, (d) => montar(d));
+    }
+  });
+});
+
+// ---------- T48: a conta do Claude em uso e os limites de 5 horas e semanal no topo do painel ----------
+// Pedido do dono: no topo do painel, a conta do Claude em uso, o percentual do limite de 5 horas e quando zera, e o do
+// semanal e quando zera. Com d.uso legivel a 1a coisa do painel e "Conta: X · 5 h: N% (zera HH:MM) · semana: M% (zera
+// dd/mm HH:MM)"; sem o campo ou torto = o painel de antes, byte a byte.
+
+describe('T48. a linha da conta e dos limites no topo do painel', () => {
+  const HORA = '2026-12-06T15:38:00Z'; // 12:38 em Brasilia
+  const USO = { conta: 'Conta Um', sessao: { pct: 21, zeraEm: '2026-12-06T20:00:00.000Z' }, semana: { pct: 42, zeraEm: '2026-12-08T07:00:00.000Z' } };
+  const LINHA = 'Conta: Conta Um · 5 h: 21% (zera 17:00) · semana: 42% (zera 08/12 04:00)';
+  const PADRAO = { hora: HORA, modoRua: false };
+  const ESPELHO = { modo: 'vscode', hora: HORA, modoRua: false, esperandoN: 0, trabalhandoN: 0, janelas: [] };
+  // com o uso = exatamente a linha + o painel sem ele (rich: <p> antes; classico: a linha e \n antes)
+  const linhaMaisOAntes = (montar, base, uso, linha, opcoes) => {
+    const sem = montar(base, opcoes);
+    const com = montar({ ...base, uso }, opcoes);
+    assert.equal(com.html, `<p>${linha}</p>${sem.html}`);
+    assert.equal(com.classico, `${linha}\n${sem.classico}`);
+    return com;
+  };
+  const semALinha = (montar, base, uso) => {
+    const sem = montar(base);
+    const com = montar({ ...base, uso });
+    assert.equal(com.html, sem.html, `html: ${JSON.stringify(uso)}`);
+    assert.equal(com.classico, sem.classico, `classico: ${JSON.stringify(uso)}`);
+  };
+
+  test('T48 F1. montarPainel (padrao): o html comeca com <p>linha</p> (antes do <h3>) e o classico com a linha e \\n; o par sem uso = o painel de antes (o com uso e exatamente a linha + ele)', () => {
+    const com = linhaMaisOAntes(formatoTg.montarPainel, PADRAO, USO, LINHA);
+    assert.ok(com.html.startsWith(`<p>${LINHA}</p><h3>Abas abertas: 0</h3>`), com.html);
+    assert.ok(com.classico.startsWith(`${LINHA}\n<b>Abas abertas: 0</b>\n`), com.classico);
+  });
+
+  test('T48 F2. montarPainelVsCode (e o montarPainel com d.modo === "vscode"): a mesma linha primeiro (rich e classico); o par sem uso = o de antes', () => {
+    for (const montar of [formatoTg.montarPainel, formatoTg.montarPainelVsCode]) {
+      const com = linhaMaisOAntes(montar, ESPELHO, USO, LINHA);
+      assert.ok(com.html.startsWith(`<p>${LINHA}</p><h3>Igual ao VS Code</h3>`), com.html);
+      assert.ok(com.classico.startsWith(`${LINHA}\n<b>Igual ao VS Code</b>\n`), com.classico);
+    }
+  });
+
+  test('T48 F3. variacoes: sem zeraEm (sem parenteses); so a semana; so a sessao; de no fim; conta escapada; uso torto = sem a linha', () => {
+    for (const [montar, base] of [[formatoTg.montarPainel, PADRAO], [formatoTg.montarPainelVsCode, ESPELHO]]) {
+      for (const zeraEm of [null, 'abc', undefined]) {
+        linhaMaisOAntes(montar, base, { ...USO, sessao: { pct: 0, zeraEm } }, 'Conta: Conta Um · 5 h: 0% · semana: 42% (zera 08/12 04:00)');
+      }
+      for (const sessao of [undefined, null, { pct: 'x', zeraEm: null }, { pct: 101 }, { pct: 2.5 }, 7]) {
+        linhaMaisOAntes(montar, base, { conta: 'Conta Um', sessao, semana: USO.semana }, 'Conta: Conta Um · semana: 42% (zera 08/12 04:00)');
+      }
+      linhaMaisOAntes(montar, base, { conta: 'Conta Um', sessao: USO.sessao }, 'Conta: Conta Um · 5 h: 21% (zera 17:00)');
+      linhaMaisOAntes(montar, base, { ...USO, de: '2026-12-06T15:20:00.000Z' }, `${LINHA} · dado das 12:20`);
+      for (const de of ['x', 7, null, '']) linhaMaisOAntes(montar, base, { ...USO, de }, LINHA);
+      linhaMaisOAntes(montar, base, { ...USO, conta: '<b>A & B</b>' }, 'Conta: &lt;b&gt;A &amp; B&lt;/b&gt; · 5 h: 21% (zera 17:00) · semana: 42% (zera 08/12 04:00)');
+      for (const torto of [
+        {}, { conta: '' }, { conta: 'X' }, { conta: 'X', sessao: { pct: 'x' } }, { conta: 'X', sessao: null, semana: null },
+        { conta: 'X', sessao: { pct: -1 }, semana: { pct: 100.5 } }, { conta: 7, sessao: USO.sessao }, { sessao: USO.sessao, semana: USO.semana },
+        null, 7, 'Conta Um', [],
+      ]) semALinha(montar, base, torto);
+    }
+  });
+
+  test('T48 F4. com a busca ligada ({busca: "x"}) a linha continua sendo a 1a coisa (padrao e espelho)', () => {
+    const esperando = [{ titulo: 'Aba xis', hora: HORA, texto: 'Faço?' }];
+    const com = linhaMaisOAntes(formatoTg.montarPainel, { ...PADRAO, esperando }, USO, LINHA, { busca: 'x' });
+    assert.ok(com.html.startsWith(`<p>${LINHA}</p><h3>Busca:`), com.html);
+    assert.ok(com.classico.startsWith(`${LINHA}\n<b>Busca:`), com.classico);
+    const janelas = [{ nome: 'A', arquivadas: 0, grupos: [{ nome: 'G', total: 1, itens: [{ titulo: 'Aba xis', sid: 'x1', marcas: [] }] }] }];
+    for (const montar of [formatoTg.montarPainel, formatoTg.montarPainelVsCode]) {
+      const v = linhaMaisOAntes(montar, { ...ESPELHO, janelas }, USO, LINHA, { busca: 'x' });
+      assert.ok(v.html.startsWith(`<p>${LINHA}</p><h3>Busca:`), v.html);
+      assert.ok(v.classico.startsWith(`${LINHA}\n<b>Busca:`), v.classico);
+    }
+  });
+
+  test('T48 F5. painel grande: com a linha, o classico continua nos 4096 visiveis e comeca com ela (padrao e espelho)', () => {
+    const longo = (i) => `Pergunta ${i}: ${'palavra '.repeat(40)}?`;
+    const esperando = Array.from({ length: 60 }, (_, i) => ({ titulo: `Aba ${i}`, hora: HORA, texto: longo(i) }));
+    const paradas = Array.from({ length: 200 }, (_, i) => ({ titulo: `Conversa parada numero ${i}` }));
+    const p = formatoTg.montarPainel({ ...PADRAO, esperando, paradas, uso: USO });
+    assert.ok(p.classico.startsWith(`${LINHA}\n`), p.classico.slice(0, 200));
+    assert.ok(visivel(p.classico).length <= 4096, String(visivel(p.classico).length));
+    assert.ok(p.classico.includes('(e mais '), 'o corte entrou em acao');
+    const itens = Array.from({ length: 300 }, (_, i) => ({ titulo: `Item ${i} ${'x'.repeat(30)}`, sid: `s${i}`, marcas: [] }));
+    const v = formatoTg.montarPainelVsCode({ ...ESPELHO, uso: USO, janelas: [{ nome: 'A', arquivadas: 0, grupos: [{ nome: 'G', total: 300, itens }] }] });
+    assert.ok(v.classico.startsWith(`${LINHA}\n`), v.classico.slice(0, 200));
+    assert.ok(visivel(v.classico).length <= 4096, String(visivel(v.classico).length));
+    assert.ok(v.classico.includes('(e mais '), 'o corte entrou em acao');
+  });
+});

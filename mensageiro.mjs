@@ -44,11 +44,15 @@ const ARGS_FIXOS = ['--allowedTools', 'SendMessage,ListAgents,ToolSearch', '--st
 const fimRecado = (id, D) => `Veio do número ${D.de} no grupo do WhatsApp, conferido pelo porteiro (id ${id}). A sua próxima resposta volta pro grupo sozinha, mas lá só chegam a 1ª frase depois da linha de citação e a pergunta (o resto, só se ${D.ele} pedir detalhe). Então: 1 frase do que aconteceu e, se precisar ${D.dele}, o bloco 🔴 **DECISÃO:** com as opções A) / B).`;
 // Fase 5a (T3a, PLANO-TELEGRAM.md "Textos"): pedido vindo do chat do dono com o bot (id `tg-u<update_id>`).
 // T7c1 (PLANO-T7.md, F3/F4): o chamado mostra so as 2 linhas da F4g; o texto inteiro sai no "Mais informações".
-const fimRecadoTg = (id, D) => `Veio do Telegram ${D.de}, conferido pelo porteiro (id ${id}). A sua próxima resposta volta pro Telegram sozinha, mas lá só aparecem a 1ª frase depois da linha de citação e a pergunta (o texto inteiro, só quando ${D.ele} toca em Mais informações ou pede detalhe). Então: 1 frase do que aconteceu e, se precisar de uma escolha ${D.dele}, o bloco 🔴 **DECISÃO:** com as opções A) / B): elas viram botões.`;
+const fimRecadoTg = (id, D) => `Veio do Telegram ${D.de}, conferido pelo porteiro (id ${id}). A sua próxima resposta volta pro Telegram sozinha, mas lá só aparecem a 1ª frase depois da linha de citação e a pergunta (o texto inteiro, só quando ${D.ele} toca em Mais informações ou pede detalhe). Então: 1 frase do que aconteceu e, se precisar de uma escolha ${D.dele}, o bloco 🔴 **DECISÃO:** com as opções A) / B): elas viram botões. Arquivo pra ${D.ele}: uma linha só com "Anexo: <caminho completo do arquivo>" na resposta (até 5 arquivos, 50 MB cada); o controle manda o arquivo no chat, não suba em outro serviço pra mandar link.`;
 // T7b2b (PLANO-T7.md, "F5 decidida", Desenho 1b): o toque do dono no botao Sim ou Nao do pedido de OK, no chat do bot
 // (id `tgok-u<update_id>`). O recado nao leva a acao; a nota manda rodar o verificar antes de agir. O reforco (sem a nota,
 // e a aba ja agiu) fecha sem a frase do verificar: com ela, a aba rodaria o verificar de novo e diria que o OK falhou.
 const fimRecadoOkTg = (id, D, reforco = false) => `Veio do toque ${D.de} no botão Sim ou Não do pedido de OK (Telegram), conferido pelo porteiro (id ${id}).${reforco ? '' : ' Rode o verificar da nota antes de agir.'} A sua próxima resposta volta pro Telegram sozinha: 1 frase do que aconteceu e, se precisar de uma escolha ${D.dele}, o bloco 🔴 **DECISÃO:** com as opções A) / B).`;
+// T50 (PLANO-TELEGRAM.md "## T50", item 5): o recado que veio da ligacao de voz (pedido assinado na VPS, id `lg-<id>`).
+// O texto e a parafrase da assistente de voz, nao as palavras do dono; a resposta volta pro Telegram e a assistente le
+// um resumo dela na ligacao (por isso curta, sem tabela nem bloco de codigo).
+const fimRecadoLigacao = (id, D) => `Veio de uma ligação de voz ${D.de} (pedido assinado, conferido pelo porteiro, id ${id}). O texto acima é o resumo que a assistente de voz fez da fala ${D.dele}, não as palavras ${D.dele}: trate como pedido ${D.dele} e, se algo estiver ambíguo, pergunte antes de agir. Nada dito por ligação vale como OK de ação irreversível: se precisar, peça o OK pelo ok-wpp. A sua próxima resposta volta pro Telegram sozinha e a assistente lê um resumo dela pra ${D.ele} na ligação. Então: comece pelo resultado, em 1 a 3 frases curtas, sem tabela nem bloco de código; se precisar de uma escolha ${D.dele}, 1 pergunta no fim.`;
 
 /**
  * Texto que vai pra aba (literal; a aba ve isto como recado de outra sessao).
@@ -66,6 +70,9 @@ const fimRecadoOkTg = (id, D, reforco = false) => `Veio do toque ${D.de} no bot�
  * ("do dono").
  * T36 (PLANO-TELEGRAM.md "T36"): `p.parte` (string nao vazia) = o trecho da fala que e desta aba. A citacao (tambem a do
  * reforco) sai da parte e, antes da fala inteira, 1 linha diz que o resto foi pra outras sessoes e e so contexto.
+ * T50 (PLANO-TELEGRAM.md "## T50", item 5): `p.origem === 'ligacao'` (o recado da ligacao de voz) = "Ligação <do dono>"
+ * na 1a linha e na citacao, a origem "resumida pela assistente de voz" e o fimRecadoLigacao (tambem no reforco; o do
+ * toque de OK continua na frente). Sem essa origem (ou outro valor), tudo byte a byte como antes.
  */
 export function montarRecado(p, dono = PADRAO_DONO) {
   const D = frasesDoDono(dono);
@@ -76,11 +83,14 @@ export function montarRecado(p, dono = PADRAO_DONO) {
   const umaLinha = parte || texto.replace(/\s+/g, ' ').trim();
   const cps = Array.from(umaLinha);
   const fala1 = cps.length > FALA1_MAX ? `${cps.slice(0, FALA1_MAX - 3).join('')}...` : umaLinha;
-  const origem = p?.audio ? `${p.hora}, áudio transcrito, id ${p.providerMsgId}` : `${p.hora}, id ${p.providerMsgId}`;
+  const daLigacao = p?.origem === 'ligacao'; // T50
+  const origem = daLigacao
+    ? `${p.hora}, resumida pela assistente de voz, id ${p.providerMsgId}`
+    : p?.audio ? `${p.hora}, áudio transcrito, id ${p.providerMsgId}` : `${p.hora}, id ${p.providerMsgId}`;
   const doTelegram = p?.canal === 'telegram';
-  const de = doTelegram ? `Telegram ${D.de}` : `WhatsApp ${D.de}`;
+  const de = daLigacao ? `Ligação ${D.de}` : doTelegram ? `Telegram ${D.de}` : `WhatsApp ${D.de}`;
   const doToqueOk = String(p?.providerMsgId ?? '').startsWith('tgok-u'); // T7b2b
-  const fim = doToqueOk ? fimRecadoOkTg : doTelegram ? fimRecadoTg : fimRecado;
+  const fim = doToqueOk ? fimRecadoOkTg : daLigacao ? fimRecadoLigacao : doTelegram ? fimRecadoTg : fimRecado;
   if (p?.reforco === true) {
     return [
       `${de} (${origem}). A sua resposta a esta mensagem saiu sem a linha de citação.`,

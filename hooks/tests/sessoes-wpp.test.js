@@ -1119,3 +1119,191 @@ test('T31. ultimoEntrypoint: o entrypoint da ULTIMA linha que tem o campo (a con
   assert.equal(lib.ultimoEntrypoint([]), null);
   for (const x of [null, undefined, 'cli', { entrypoint: 'cli' }]) assert.equal(lib.ultimoEntrypoint(x), null);
 });
+
+// ---------------------------------------------------------------- T47 (PLANO-TELEGRAM.md, "T47", contrato 2)
+// A aba pede o arquivo direto no chat com 1 linha sozinha `Anexo: <caminho absoluto>`: separarAnexos tira a linha do
+// texto e devolve o caminho; o sessao-parou leva os caminhos no evento parou (`anexos`), so quando houver.
+
+test('T47 H1 a. separarAnexos: 1 linha "Anexo: C:\\tmp\\a.pdf" no fim sai do texto e vira o anexo; espacos nas pontas da linha nao contam', () => {
+  assert.deepEqual(lib.separarAnexos('Pronto, gerei o PDF.\n\nAnexo: C:\\tmp\\a.pdf'), { texto: 'Pronto, gerei o PDF.', anexos: ['C:\\tmp\\a.pdf'] });
+  assert.deepEqual(lib.separarAnexos('Feito.\n   Anexo:   C:\\tmp\\a.pdf  '), { texto: 'Feito.', anexos: ['C:\\tmp\\a.pdf'] });
+  assert.deepEqual(lib.separarAnexos('Anexo: C:\\tmp\\a.pdf'), { texto: '', anexos: ['C:\\tmp\\a.pdf'] }, 'so a linha = texto vazio');
+  assert.deepEqual(lib.separarAnexos('Feito.\n\nAnexo: C:\\tmp\\a.pdf\n\n  \n'), { texto: 'Feito.', anexos: ['C:\\tmp\\a.pdf'] }, 'linhas em branco no fim saem');
+});
+
+test('T47 H1 b. separarAnexos: caminho entre crases ou aspas (duplas ou simples) = as marcas saem', () => {
+  for (const [linha, esperado] of [
+    ['Anexo: `C:\\tmp\\a.pdf`', 'C:\\tmp\\a.pdf'],
+    ['Anexo: "C:\\tmp\\b c.pdf"', 'C:\\tmp\\b c.pdf'],
+    ["Anexo: 'C:/tmp/c.pdf'", 'C:/tmp/c.pdf'],
+    ['Anexo: `/home/u/d.pdf`', '/home/u/d.pdf'],
+  ]) {
+    assert.deepEqual(lib.separarAnexos(`Segue.\n${linha}`), { texto: 'Segue.', anexos: [esperado] }, linha);
+  }
+});
+
+test('T47 H1 c/d/e. separarAnexos: barra normal com espaco no caminho, caminho POSIX e Anexo em qualquer caixa', () => {
+  assert.deepEqual(lib.separarAnexos('Video pronto.\nAnexo: c:/x/y z.mp4'), { texto: 'Video pronto.', anexos: ['c:/x/y z.mp4'] });
+  assert.deepEqual(lib.separarAnexos('No Mac.\nAnexo: /home/u/a.pdf'), { texto: 'No Mac.', anexos: ['/home/u/a.pdf'] });
+  assert.deepEqual(lib.separarAnexos('A.\nanexo: C:\\a.pdf\nANEXO: C:\\b.pdf\naNeXo: C:\\c.pdf'), { texto: 'A.', anexos: ['C:\\a.pdf', 'C:\\b.pdf', 'C:\\c.pdf'] });
+});
+
+test('T47 H1 f/g. separarAnexos: caminho repetido = 1 anexo (comparacao exata); 6 linhas validas = 5 anexos e a 6a linha fica no texto', () => {
+  assert.deepEqual(lib.separarAnexos('A.\nAnexo: C:\\a.pdf\nAnexo: C:\\a.pdf'), { texto: 'A.', anexos: ['C:\\a.pdf'] });
+  assert.deepEqual(lib.separarAnexos('A.\nAnexo: C:\\a.pdf\nAnexo: c:\\a.pdf').anexos, ['C:\\a.pdf', 'c:\\a.pdf'], 'caixa diferente = outro caminho');
+  const linhas = [1, 2, 3, 4, 5, 6].map((n) => `Anexo: C:\\tmp\\f${n}.pdf`);
+  const r = lib.separarAnexos(['Seis arquivos:', ...linhas, 'Fim.'].join('\n'));
+  assert.deepEqual(r.anexos, [1, 2, 3, 4, 5].map((n) => `C:\\tmp\\f${n}.pdf`));
+  assert.equal(r.texto, 'Seis arquivos:\nAnexo: C:\\tmp\\f6.pdf\nFim.', 'a 6a nao some sem ser enviada');
+});
+
+test('T47 H1 h. separarAnexos: Anexo com caminho relativo, vazio ou com texto antes na linha = fica no texto, anexos vazio', () => {
+  for (const entrada of [
+    'Veja.\nAnexo: docs/a.pdf',
+    'Veja.\nAnexo: ./a.pdf',
+    'Veja.\nAnexo: a.pdf',
+    'Veja.\nAnexo: C:a.pdf',
+    'Veja.\nAnexo:',
+    'Veja.\nAnexo:   ',
+    'Veja.\nAnexo: ""',
+    'Segue o Anexo: C:\\a.pdf',
+    'Veja.\nSegue o Anexo: C:\\a.pdf',
+  ]) {
+    const r = lib.separarAnexos(entrada);
+    assert.equal(r.texto, entrada, JSON.stringify(entrada));
+    assert.deepEqual(r.anexos, [], JSON.stringify(entrada));
+  }
+});
+
+test('T47 H1 i. separarAnexos: linha Anexo dentro de bloco de tres crases fica no texto; depois do bloco fechado volta a valer', () => {
+  const entrada = ['Exemplo de uso:', '```text', 'Anexo: C:\\tmp\\a.pdf', '```', 'Fim.'].join('\n');
+  const r = lib.separarAnexos(entrada);
+  assert.equal(r.texto, entrada);
+  assert.deepEqual(r.anexos, []);
+  const depois = lib.separarAnexos(`${entrada}\nAnexo: C:\\tmp\\b.pdf`);
+  assert.deepEqual(depois, { texto: entrada, anexos: ['C:\\tmp\\b.pdf'] });
+});
+
+test('T47 H1 j/k. separarAnexos: sem nenhum anexo = a MESMA string e anexos []; entrada que nao e texto = texto vazio', () => {
+  for (const entrada of ['Oi.\n\n\nTchau.\n\n', 'Sem anexo nenhum.', '', 'Linha 1\r\nLinha 2\r\n']) {
+    const r = lib.separarAnexos(entrada);
+    assert.equal(r.texto, entrada);
+    assert.deepEqual(r.anexos, []);
+  }
+  for (const entrada of [null, 123, undefined, {}, ['Anexo: C:\\a.pdf']]) {
+    assert.deepEqual(lib.separarAnexos(entrada), { texto: '', anexos: [] }, String(entrada));
+  }
+});
+
+test('T47 H1 l/m. separarAnexos: as outras linhas ficam byte a byte (\\r\\n inclusive); a linha tirada do meio nao deixa 2 linhas em branco seguidas', () => {
+  assert.deepEqual(lib.separarAnexos('Linha 1\r\nAnexo: C:\\tmp\\a.pdf\r\nLinha 2\r\nLinha 3'), { texto: 'Linha 1\r\nLinha 2\r\nLinha 3', anexos: ['C:\\tmp\\a.pdf'] });
+  assert.deepEqual(lib.separarAnexos('Antes.\n\nAnexo: C:\\tmp\\a.pdf\n\nDepois.'), { texto: 'Antes.\n\nDepois.', anexos: ['C:\\tmp\\a.pdf'] });
+  assert.deepEqual(lib.separarAnexos('Antes.\r\n\r\nAnexo: C:\\tmp\\a.pdf\r\n\r\nDepois.'), { texto: 'Antes.\r\n\r\nDepois.', anexos: ['C:\\tmp\\a.pdf'] });
+  // 2 linhas em branco que ja existiam em outro lugar ficam como vieram
+  assert.equal(lib.separarAnexos('A\n\n\nB\n\nAnexo: C:\\x.pdf\n\nC').texto, 'A\n\n\nB\n\nC');
+  // 2 anexos seguidos no meio, com linhas em branco entre eles
+  assert.equal(lib.separarAnexos('A\n\nAnexo: C:\\x.pdf\n\nAnexo: C:\\y.pdf\n\nB').texto, 'A\n\nB');
+});
+
+test('T47 H2. Stop com a linha Anexo no fim -> 1 evento parou com o final sem a linha e anexos com o caminho (logo depois de fonteFinal); o mesmo pelo transcript; so a linha = o "Segue o arquivo"', async () => {
+  const amb = ambiente();
+  try {
+    const reg = registrar(amb, registro({}));
+    const tp = transcript(amb, reg.sessionId, [L.user('gera o relatorio', '2026-12-06T09:00:00.000Z')]);
+    const final = 'Pronto, segue o relatório.\n\nAnexo: C:\\tmp\\rel.pdf';
+    const r = await rodarAsync(PAROU, amb, stop(reg.sessionId, tp, { last_assistant_message: final }));
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, '');
+    const evs = eventos(amb);
+    assert.equal(evs.length, 1);
+    assert.equal(evs[0].final, 'Pronto, segue o relatório.');
+    assert.deepEqual(evs[0].anexos, ['C:\\tmp\\rel.pdf']);
+    assert.equal(evs[0].fonteFinal, 'stop');
+    const chaves = Object.keys(evs[0]);
+    assert.equal(chaves[chaves.indexOf('fonteFinal') + 1], 'anexos', chaves.join(','));
+
+    // o final vindo do transcript (sem last_assistant_message) passa pela mesma separacao
+    const reg2 = registrar(amb, registro({}));
+    const tp2 = transcript(amb, reg2.sessionId, [
+      L.user('gera o video', '2026-12-06T09:10:00.000Z'),
+      L.assistente([L.texto('Video pronto.\nAnexo: `c:/x/y z.mp4`')], '2026-12-06T09:11:00.000Z'),
+    ]);
+    await rodarAsync(PAROU, amb, stop(reg2.sessionId, tp2));
+    const ev2 = eventos(amb).at(-1);
+    assert.equal(ev2.sessionId, reg2.sessionId);
+    assert.equal(ev2.fonteFinal, 'transcript');
+    assert.equal(ev2.final, 'Video pronto.');
+    assert.deepEqual(ev2.anexos, ['c:/x/y z.mp4']);
+
+    // a resposta era so a linha Anexo: o evento sai mesmo assim, com o "Segue o arquivo" no final (T47 D2, H5)
+    const reg3 = registrar(amb, registro({}));
+    const tp3 = transcript(amb, reg3.sessionId, [L.user('manda o pdf', '2026-12-06T09:20:00.000Z')]);
+    await rodarAsync(PAROU, amb, stop(reg3.sessionId, tp3, { last_assistant_message: 'Anexo: C:\\tmp\\so.pdf' }));
+    const ev3 = eventos(amb).at(-1);
+    assert.equal(ev3.sessionId, reg3.sessionId);
+    assert.equal(ev3.final, 'Segue o arquivo: so.pdf.');
+    assert.deepEqual(ev3.anexos, ['C:\\tmp\\so.pdf']);
+    assert.deepEqual(ev3.marcas, { decisao: false, fica: false, pergunta: false });
+  } finally { limpar(amb); }
+});
+
+test('T47 H3. par gemeo: o mesmo Stop sem a linha Anexo -> o evento NAO tem a chave anexos (as chaves de antes, na mesma ordem)', async () => {
+  const amb = ambiente();
+  try {
+    const reg = registrar(amb, registro({}));
+    const tp = transcript(amb, reg.sessionId, [L.user('gera o relatorio', '2026-12-06T09:00:00.000Z')]);
+    const r = await rodarAsync(PAROU, amb, stop(reg.sessionId, tp, { last_assistant_message: 'Pronto, segue o relatório.' }));
+    assert.equal(r.status, 0);
+    const evs = eventos(amb);
+    assert.equal(evs.length, 1);
+    assert.equal(evs[0].final, 'Pronto, segue o relatório.');
+    assert.equal(Object.hasOwn(evs[0], 'anexos'), false);
+    assert.deepEqual(Object.keys(evs[0]), ['v', 'tipo', 'at', 'sessionId', 'pid', 'nome', 'titulo', 'cwd', 'entrypoint', 'final', 'finalTs', 'marcas', 'fonteFinal']);
+  } finally { limpar(amb); }
+});
+
+test('T47 H4. pergunta e depois a linha Anexo -> marcas.pergunta true (a marca ve o texto sem a linha) e 1 anexo', async () => {
+  const amb = ambiente();
+  try {
+    const reg = registrar(amb, registro({}));
+    const tp = transcript(amb, reg.sessionId, [L.user('faz as duas versoes', '2026-12-06T09:00:00.000Z')]);
+    const r = await rodarAsync(PAROU, amb, stop(reg.sessionId, tp, { last_assistant_message: 'Qual versão você prefere?\n\nAnexo: C:\\tmp\\a.png' }));
+    assert.equal(r.status, 0);
+    const ev = eventos(amb).at(-1);
+    assert.equal(ev.final, 'Qual versão você prefere?');
+    assert.equal(ev.marcas.pergunta, true);
+    assert.deepEqual(ev.anexos, ['C:\\tmp\\a.png']);
+  } finally { limpar(amb); }
+});
+
+test('T47 H5. resposta que era so o anexo -> final "Segue o arquivo: <nomes>." (basename com \\ e com /); com texto, o final fica o texto', async () => {
+  const amb = ambiente();
+  try {
+    const reg = registrar(amb, registro({}));
+    const tp = transcript(amb, reg.sessionId, [L.user('manda o relatorio', '2026-12-06T09:00:00.000Z')]);
+    const r = await rodarAsync(PAROU, amb, stop(reg.sessionId, tp, { last_assistant_message: 'Anexo: C:\\tmp\\rel.pdf' }));
+    assert.equal(r.status, 0);
+    const ev = eventos(amb).at(-1);
+    assert.equal(ev.sessionId, reg.sessionId);
+    assert.equal(ev.final, 'Segue o arquivo: rel.pdf.');
+    assert.deepEqual(ev.anexos, ['C:\\tmp\\rel.pdf']);
+    assert.deepEqual(ev.marcas, { decisao: false, fica: false, pergunta: false });
+
+    // 2 anexos, um POSIX e um Windows, com espacos em volta: os 2 nomes na ordem
+    const reg2 = registrar(amb, registro({}));
+    const tp2 = transcript(amb, reg2.sessionId, [L.user('manda os dois', '2026-12-06T09:10:00.000Z')]);
+    await rodarAsync(PAROU, amb, stop(reg2.sessionId, tp2, { last_assistant_message: '  \n\nAnexo: /home/u/a.png\nAnexo: C:\\x\\b.mp4\n  ' }));
+    const ev2 = eventos(amb).at(-1);
+    assert.equal(ev2.sessionId, reg2.sessionId);
+    assert.equal(ev2.final, 'Segue o arquivo: a.png, b.mp4.');
+    assert.deepEqual(ev2.anexos, ['/home/u/a.png', 'C:\\x\\b.mp4']);
+
+    // par gemeo: com texto alem do anexo, o final e o texto (sem o "Segue o arquivo")
+    const reg3 = registrar(amb, registro({}));
+    const tp3 = transcript(amb, reg3.sessionId, [L.user('manda com texto', '2026-12-06T09:20:00.000Z')]);
+    await rodarAsync(PAROU, amb, stop(reg3.sessionId, tp3, { last_assistant_message: 'Feito.\nAnexo: C:\\tmp\\rel.pdf' }));
+    const ev3 = eventos(amb).at(-1);
+    assert.equal(ev3.sessionId, reg3.sessionId);
+    assert.equal(ev3.final, 'Feito.');
+  } finally { limpar(amb); }
+});

@@ -1191,3 +1191,30 @@ test('T43 11. o encerrar da escondida que devolve erro (lanca ou devolve false):
   assert.equal(comLog(h, 'encerrar falhou'), 0);
   assert.equal(estado(h).retomadas[SE].falhouEm, iso(t));
 });
+
+// ---------- T47 (PLANO-TELEGRAM.md, "T47", contrato 4): os arquivos da volta do lembrete ----------
+// O duble daqui nao tem enviarArquivo: o teste poe um no h.tg dele (grava a chamada como os outros metodos). O arquivo e
+// de verdade, numa pastaTemp; o parou do toque leva o campo `anexos` (como o hook grava).
+
+test('T47 8. a volta do lembrete com anexos: depois do texto da volta, 1 enviarArquivo com o caminho, sem citar (responderA null) e com notificacao; log "arquivo enviado"; nada repetido', async () => {
+  const { h } = await cena();
+  h.tg.enviarArquivo = (pedido) => {
+    h.tg.chamadas.push({ metodo: 'enviarArquivo', args: [pedido] });
+    return { ok: true, messageId: 950, bytes: 2097152 };
+  };
+  const arq = path.join(pastaTemp('porteiro-t43-t47-'), 'relatorio.pdf');
+  fs.writeFileSync(arq, 'conteudo de relatorio.pdf');
+  h.tg.zerar();
+  h.t += 3 * MIN;
+  tocar(h, undefined, { anexos: [arq] });
+  await h.p.passoEventos();
+  assert.equal(voltou(h), true, 'a volta do lembrete vira a resposta do chamado');
+  assert.equal(comLog(h, LOG_VOLTA), 1, logs(h).join('\n'));
+  for (let i = 0; i < 3; i++) await h.p.esperarTelegram(15000);
+  const arqs = h.tg.de('enviarArquivo').map((c) => c.args[0]);
+  assert.deepEqual(arqs, [{ caminho: arq, legenda: 'Faro: relatorio.pdf', responderA: null, silencioso: false }], 'o arquivo sai 1 vez so, sem citar');
+  const iTexto = h.tg.chamadas.findIndex((c) => c.metodo === 'enviar' && String(c.args[0].html).includes(VOLTA));
+  const iArq = h.tg.chamadas.findIndex((c) => c.metodo === 'enviarArquivo');
+  assert.ok(iTexto >= 0 && iArq > iTexto, `o texto da volta antes do arquivo: ${JSON.stringify(h.tg.chamadas.map((c) => c.metodo))}`);
+  assert.equal(comLog(h, 'Telegram: arquivo enviado (S1; relatorio.pdf; 2.0 MB)'), 1, logs(h).join('\n'));
+});

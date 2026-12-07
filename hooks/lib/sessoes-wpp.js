@@ -11,7 +11,7 @@
  *
  * Contratos que o porteiro usa (nomes fixos): caminhos, acharRegistro, lerCauda, cabecaDaConversa (T8), ultimoEntrypoint
  * (T31), tituloDe,
- * ultimaResposta, respostaFresca, marcas, lerModoRua, anexarEvento, log.
+ * ultimaResposta, respostaFresca, marcas, separarAnexos (T47), lerModoRua, anexarEvento, log.
  *
  * Seguranca: os arquivos `<pid>.<sha>.key` da pasta de registro sao SEGREDO. So nomes
  * `^\d+\.json$` sao abertos; qualquer outro arquivo da pasta nunca e lido.
@@ -306,6 +306,63 @@ function marcas(texto) {
   return { decisao, fica, pergunta };
 }
 
+// T47 (PLANO-TELEGRAM.md, "T47", contrato 2): a aba pede um arquivo direto no chat com 1 linha sozinha
+// `Anexo: <caminho absoluto>` (qualquer caixa; caminho `X:\`, `X:/` ou `/`, entre crases ou aspas ou nao). Linha dentro
+// de bloco de tres crases, com texto antes, caminho relativo ou vazio = fica no texto. Ate MAX_ANEXOS caminhos, na
+// ordem, sem repetir (comparacao exata); da 6a linha nova em diante a linha fica no texto (nunca some sem ser enviada).
+const MAX_ANEXOS = 5;
+const RE_ANEXO = /^anexo:(.*)$/i;
+const RE_CAMINHO_ABSOLUTO = /^(?:[A-Za-z]:[\\/]|\/)/;
+const MARCAS_DO_CAMINHO = '`"\'';
+
+// O caminho absoluto da linha `Anexo:` | null (a linha nao e pedido de anexo).
+function caminhoDoAnexo(linha) {
+  const m = RE_ANEXO.exec(linha.trim());
+  if (!m) return null;
+  let c = m[1].trim();
+  if (c.length >= 2 && MARCAS_DO_CAMINHO.includes(c[0]) && c[c.length - 1] === c[0]) c = c.slice(1, -1).trim();
+  return RE_CAMINHO_ABSOLUTO.test(c) ? c : null;
+}
+
+// {texto, anexos}: o texto sem as linhas que viraram anexo (as outras ficam byte a byte, `\r\n` inclusive; onde a linha
+// saiu nao sobram 2 linhas em branco seguidas; linhas em branco no fim saem) e os caminhos. Sem anexo = a mesma string.
+// Entrada que nao e texto = {texto: '', anexos: []}. Nunca lanca.
+function separarAnexos(texto) {
+  if (typeof texto !== 'string') return { texto: '', anexos: [] };
+  const linhas = texto.split(/(?<=\n)/).map((bruta) => {
+    const conteudo = bruta.replace(/\r?\n$/, '');
+    return { bruta, branca: conteudo.trim() === '', conteudo, saiu: false };
+  });
+  const anexos = [];
+  let noBloco = false;
+  for (const l of linhas) {
+    if (l.conteudo.trimStart().startsWith('```')) { noBloco = !noBloco; continue; }
+    if (noBloco) continue;
+    const c = caminhoDoAnexo(l.conteudo);
+    if (c === null) continue;
+    if (anexos.includes(c)) { l.saiu = true; continue; }
+    if (anexos.length >= MAX_ANEXOS) continue;
+    anexos.push(c);
+    l.saiu = true;
+  }
+  if (anexos.length === 0) return { texto, anexos };
+  // Trecho de linhas em branco e linhas que sairam: se tem linha que saiu, das brancas fica so a 1a.
+  const ficam = [];
+  for (let i = 0; i < linhas.length;) {
+    if (!linhas[i].branca && !linhas[i].saiu) { ficam.push(linhas[i]); i += 1; continue; }
+    let j = i;
+    while (j < linhas.length && (linhas[j].branca || linhas[j].saiu)) j += 1;
+    const trecho = linhas.slice(i, j);
+    const brancas = trecho.filter((l) => !l.saiu);
+    ficam.push(...(trecho.some((l) => l.saiu) ? brancas.slice(0, 1) : brancas));
+    i = j;
+  }
+  while (ficam.length > 0 && ficam[ficam.length - 1].branca) ficam.pop();
+  const partes = ficam.map((l) => l.bruta);
+  if (partes.length > 0) partes[partes.length - 1] = partes[partes.length - 1].replace(/\r?\n$/, '');
+  return { texto: partes.join(''), anexos };
+}
+
 // Modo rua lido do estado.json do porteiro. Fresco = atualizadoEm a no maximo 5 min de agora
 // (nos dois sentidos: data no futuro distante tambem e estado podre). Porteiro morto = os
 // botoes do dono no PC nunca ficam presos.
@@ -349,6 +406,7 @@ module.exports = {
   respostaFresca,
   vezAtual,
   marcas,
+  separarAnexos,
   lerModoRua,
   anexarEvento,
   log,

@@ -17,6 +17,8 @@ import {
   partesCurtas,
   diaBRT,
 } from '../lib/formato.mjs';
+// T45: pelo namespace (funcao que ainda nao existe deixa so o teste dela vermelho)
+import * as formatoMod from '../lib/formato.mjs';
 
 const EMOJI = /\p{Extended_Pictographic}|\uFE0F/u;
 // F4g (pedido do dono): cabecalho = icone de informacao + nome em negrito; sem "(pc)" e sem rodape.
@@ -64,6 +66,16 @@ test('horaBRT: nao depende do TZ do processo', () => {
 test('horaBRT: ISO invalido vira ??:??', () => {
   for (const ruim of ['abc', '', null, undefined, 42, {}, '2026-13-45T99:99:00Z', '2026-09-27']) {
     assert.equal(horaBRT(ruim), '??:??', `entrada ${JSON.stringify(ruim)}`);
+  }
+});
+
+// ---------- horaSegBRT (T45: o Sincronizar deixa a hora com segundos no painel) ----------
+
+test('T45 P1. horaSegBRT: ISO vira HH:MM:SS no fuso em uso (Brasilia); meia-noite = 00; invalido = ??:??:??', () => {
+  assert.equal(formatoMod.horaSegBRT('2026-12-06T14:14:52.000Z'), '11:14:52');
+  assert.equal(formatoMod.horaSegBRT('2026-12-06T03:00:05Z'), '00:00:05', 'meia-noite = 00, nunca 24');
+  for (const ruim of ['abc', null, 123]) {
+    assert.equal(formatoMod.horaSegBRT(ruim), '??:??:??', `entrada ${JSON.stringify(ruim)}`);
   }
 });
 

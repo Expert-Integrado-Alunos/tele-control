@@ -31,6 +31,7 @@ import * as porteiroMod from '../porteiro.mjs';
 import { raizNormal } from '../lib/lista-vscode.mjs';
 import { NUMERO_DONO } from './lib/dados-whatsapp.mjs';
 import { CENTRAL_TESTE } from './lib/dados-central.mjs';
+import { lerUsoClaude as lerUsoDaLib, ARQ_TICK, ARQ_CONTAS } from '../lib/uso-claude.mjs';
 
 const { criarPorteiro } = porteiroMod;
 const MIN = 60 * 1000;
@@ -94,7 +95,8 @@ function dubleTg(h) {
 
 // Porteiro com o Telegram, o grupo do WhatsApp, a lista do VS Code (`h.lista`; null = ilegivel) e as abas abertas
 // (`h.abas`: Map raizNormal -> Set | null = ilegiveis) de mentira. `modoPainel` = o do criarPorteiro; `foco` = o focoPainel.
-function montar({ modoPainel = 'vscode', foco = null, workspaceAntes = false } = {}) {
+// T48: `lerUsoClaude` = repassado ao criarPorteiro so quando vem (o padrao e nao passar).
+function montar({ modoPainel = 'vscode', foco = null, workspaceAntes = false, lerUsoClaude } = {}) {
   const raiz = pastaTemp('porteiro-t38-');
   const env = {
     SESSOES_WPP_DIR: path.join(raiz, 'estado'),
@@ -139,6 +141,7 @@ function montar({ modoPainel = 'vscode', foco = null, workspaceAntes = false } =
     modoPainel,
   };
   if (foco) opcoes.focoPainel = foco;
+  if (lerUsoClaude !== undefined) opcoes.lerUsoClaude = lerUsoClaude;
   h.p = criarPorteiro(opcoes);
   h.t += 1000;
   h.tg.usuarioBot = BOT_NOME;
@@ -687,4 +690,298 @@ test('T38 12 (D2b). lerAbasVsCodeReal: as janelas no workspaceStorage irmao do b
   assert.match(chamada, /\bmodoPainel: modoPainelDoConfig\(cfg\)\.modo,/);
   assert.ok(chamada.includes("lerAbasVsCode: apps.includes('vscode') ? lerAbasVsCodeReal({ env, banco: bancoVsCodeDoConfig(cfg), raizes: sessoes.raizes }) : null,"));
   assert.ok(rodar.includes("log(`painel: modo ${modoPainelDoConfig(cfg).modo === 'vscode' ? 'VS Code' : 'padrao'}`);"));
+});
+
+// ---------- T45 (PLANO-TELEGRAM.md, "T45"): o Sincronizar deixa prova na tela e no log ----------
+// Pedido do dono (06/12/2026): «hora com segundos no painel e toque registrado». O toque que leu a lista grava
+// painelTg.sincronizadoEm e o painel desse toque (e todo painel depois) termina a linha do modo rua com
+// " · sincronizado às HH:MM:SS"; 1 linha de log por toque. Sem valor guardado, os dados do painel nao ganham o campo.
+
+// "HH:MM:SS" de Brasilia (UTC-3, sem horario de verao) por conta propria, sem o codigo testado
+const brtSeg = (ms) => new Date(ms - 180 * MIN).toISOString().slice(11, 19);
+const marcaSinc = (ms) => ` · sincronizado às ${brtSeg(ms)}</p>`;
+const linhasSinc = (h) => logs(h).filter((l) => l.includes('Telegram: Sincronizar tocado'));
+// O toque do `tocar` com a espera curta: o relogio anda 1 s depois do toque (nao 15), e 2 toques cabem no mesmo minuto
+async function tocarJa(h, dados, messageId) {
+  h.nUpd += 1;
+  h.tg.lotes.push([{
+    update_id: h.nUpd,
+    callback_query: { id: `q${h.nUpd}`, from: { id: DONO, is_bot: false }, message: { message_id: messageId, chat: { id: DONO, type: 'private' } }, data: dados },
+  }]);
+  await h.p.esperarTelegram(1000);
+  await bombear(h.p);
+}
+// O espelho com Alfa na lista e o painel na tela; o relogio no segundo 10 de um minuto cheio, 31 s depois do /painel
+async function cenaT45(h) {
+  conversa(h, h.repos, U(110), { titulo: 'Alfa', minAtras: 10 });
+  h.lista = grupoG(h, [U(110)]);
+  abas(h, []);
+  await falarTg(h, '/painel');
+  const id = naTela(h);
+  h.t = Math.floor((h.t + 31 * 1000) / MIN) * MIN + MIN + 10 * 1000;
+  return id;
+}
+
+test('T45 1. [Sincronizar] com o painel na tela (modo VS Code): grava painelTg.sincronizadoEm com a hora do toque, os dados do painel levam o mesmo valor, a edicao termina a linha do modo rua com " · sincronizado às HH:MM:SS" (balao antes) e o log tem 1 linha do toque', async () => {
+  const h = montar();
+  const id = await cenaT45(h);
+  assert.equal(estado(h).painelTg.sincronizadoEm, null, 'nunca sincronizou');
+  assert.equal(Object.hasOwn(painel(h), 'sincronizadoEm'), false, 'os dados de quem nunca sincronizou ficam como antes');
+  h.tg.zerar();
+  const t1 = h.t;
+  await tocarJa(h, 'p:s', id);
+  assert.equal(baloes(h).length, 1);
+  assert.match(baloes(h)[0], SINCRONIZADO, 'o balao nao muda');
+  assert.equal(estado(h).painelTg.sincronizadoEm, iso(t1));
+  assert.equal(painel(h).sincronizadoEm, iso(t1));
+  const ed = edicoes(h, id).at(-1);
+  assert.ok(ed && ed.html.startsWith('<h3>Igual ao VS Code</h3>') && ed.html.includes(marcaSinc(t1)), ed?.html);
+  const metodos = h.tg.chamadas.map((c) => c.metodo);
+  assert.ok(metodos.indexOf('responderToque') < metodos.indexOf('editar'), `o balao sai antes do painel: ${metodos}`);
+  assert.deepEqual(linhasSinc(h).map((l) => l.slice(l.indexOf('Telegram:'))), [`Telegram: Sincronizar tocado (update ${h.nUpd}): painel remontado`]);
+});
+
+test('T45 2. 2o toque no Sincronizar 7 s depois, no mesmo minuto e com nada mais mudado: edita de novo com texto diferente (os segundos) e o log soma 2 linhas', async () => {
+  const h = montar();
+  const id = await cenaT45(h);
+  const t1 = h.t;
+  await tocarJa(h, 'p:s', id);
+  const ed1 = edicoes(h, id).at(-1);
+  assert.ok(ed1 && ed1.html.includes(marcaSinc(t1)), ed1?.html);
+  h.t = t1 + 7000;
+  const t2 = h.t;
+  assert.equal(Math.floor(t1 / MIN), Math.floor(t2 / MIN), 'o mesmo minuto');
+  h.tg.zerar();
+  await tocarJa(h, 'p:s', id);
+  const ed2 = edicoes(h, id);
+  assert.equal(ed2.length, 1, 'uma edicao nova');
+  assert.notEqual(ed2[0].html, ed1.html);
+  assert.ok(ed2[0].html.includes(marcaSinc(t2)), ed2[0].html);
+  assert.equal(estado(h).painelTg.sincronizadoEm, iso(t2));
+  assert.deepEqual(linhasSinc(h).map((l) => l.slice(l.indexOf('Telegram:'))), [
+    `Telegram: Sincronizar tocado (update ${h.nUpd - 1}): painel remontado`,
+    `Telegram: Sincronizar tocado (update ${h.nUpd}): painel remontado`,
+  ]);
+});
+
+test('T45 3. lista ilegivel: o balao do erro, o sincronizadoEm de antes fica (e o painel leva ele) e o log "lista do VS Code nao lida"; sem toque antes = null e os dados sem o campo', async () => {
+  const h = montar();
+  const id = await cenaT45(h);
+  const t1 = h.t;
+  await tocarJa(h, 'p:s', id);
+  h.lista = null;
+  h.t += 3000;
+  h.tg.zerar();
+  await tocarJa(h, 'p:s', id);
+  assert.deepEqual(baloes(h), ['Não consegui ler a lista do VS Code agora.']);
+  assert.equal(estado(h).painelTg.sincronizadoEm, iso(t1), 'o de antes continua');
+  assert.deepEqual([painel(h).listaErro, painel(h).sincronizadoEm], [true, iso(t1)]);
+  assert.ok(linhasSinc(h).at(-1).endsWith(`Telegram: Sincronizar tocado (update ${h.nUpd}): lista do VS Code nao lida`), linhasSinc(h).join('\n'));
+  assert.equal(linhasSinc(h).length, 2);
+  // gemeo: lista ilegivel sem toque antes
+  const g = montar();
+  const idG = await cenaT45(g);
+  g.lista = null;
+  await tocarJa(g, 'p:s', idG);
+  assert.deepEqual(baloes(g), ['Não consegui ler a lista do VS Code agora.']);
+  assert.equal(estado(g).painelTg.sincronizadoEm, null);
+  assert.equal(Object.hasOwn(painel(g), 'sincronizadoEm'), false);
+  assert.ok(!edicoes(g, idG).at(-1).html.includes('sincronizado'), edicoes(g, idG).at(-1).html);
+  assert.deepEqual(linhasSinc(g).map((l) => l.slice(l.indexOf('Telegram:'))), [`Telegram: Sincronizar tocado (update ${g.nUpd}): lista do VS Code nao lida`]);
+});
+
+test('T45 4. painel vivo: depois do toque, +31 s sem nada mudar = nenhuma edicao (a marca nao faz o vivo editar a toa); a lista muda, +31 s = a edicao do vivo leva a marca com os mesmos segundos do toque', async () => {
+  const h = montar();
+  const id = await cenaT45(h);
+  const t1 = h.t;
+  await tocarJa(h, 'p:s', id);
+  h.tg.zerar();
+  h.t += 31 * 1000;
+  await h.p.esperarTelegram(1000);
+  await bombear(h.p);
+  assert.deepEqual(edicoes(h, id), [], 'nada mudou: o vivo nao edita');
+  conversa(h, h.repos, U(111), { titulo: 'Novidade', minAtras: 0 });
+  h.lista = grupoG(h, [U(110), U(111)]);
+  h.t += 31 * 1000;
+  await h.p.esperarTelegram(1000);
+  await bombear(h.p);
+  const ed = edicoes(h, id).at(-1);
+  assert.ok(ed && ed.html.includes('Novidade') && ed.html.includes(marcaSinc(t1)), ed?.html);
+  assert.equal(estado(h).painelTg.sincronizadoEm, iso(t1), 'o vivo nao grava');
+  assert.equal(linhasSinc(h).length, 1);
+});
+
+test('T45 6. /painel novo depois do toque leva a marca; a troca de modo leva e nao grava; sincronizadoEm torto no estado (123) = o painel seguinte sem a marca e o estado volta com null', async () => {
+  const h = montar();
+  const id = await cenaT45(h);
+  const t1 = h.t;
+  await tocarJa(h, 'p:s', id);
+  h.t += 5000;
+  h.tg.zerar();
+  await falarTg(h, '/painel');
+  assert.ok(enviado(h)?.html.includes(marcaSinc(t1)), enviado(h)?.html);
+  assert.equal(painel(h).sincronizadoEm, iso(t1));
+  assert.equal(estado(h).painelTg.sincronizadoEm, iso(t1), 'o /painel nao grava');
+  const id2 = naTela(h);
+  fs.writeFileSync(arqCfg(h), JSON.stringify({ painel: { modo: 'vscode' } })); // a troca de modo grava no config
+  h.tg.zerar();
+  await tocar(h, 'p:mp', id2);
+  const ed = edicoes(h, id2).at(-1);
+  assert.ok(ed && !ed.html.includes('Igual ao VS Code') && ed.html.includes(marcaSinc(t1)), ed?.html);
+  assert.equal(estado(h).painelTg.sincronizadoEm, iso(t1), 'a troca de modo nao grava');
+  mexer(h, (e) => { e.painelTg.sincronizadoEm = 123; });
+  h.tg.zerar();
+  await falarTg(h, '/painel');
+  assert.ok(enviado(h) && !enviado(h).html.includes('sincronizado'), enviado(h)?.html);
+  assert.equal(Object.hasOwn(painel(h), 'sincronizadoEm'), false);
+  assert.equal(estado(h).painelTg.sincronizadoEm, null);
+  assert.equal(linhasSinc(h).length, 1, 'so o toque no Sincronizar loga');
+});
+
+// ---------- T48: a conta do Claude em uso e os limites no topo do painel ----------
+// Pedido do dono: no topo do painel, a conta do Claude em uso e os limites de 5 horas e semanal. O porteiro chama o
+// `lerUsoClaude()` a cada montagem do painel e poe o retorno (objeto) em `uso` nos dados; null, erro ou ausente = os
+// dados sem a chave (o painel de antes). O rodar so passa a funcao com o painel.conta ligado.
+
+const USO = { conta: 'Conta Um', sessao: { pct: 21, zeraEm: '2026-11-07T20:00:00.000Z' }, semana: { pct: 42, zeraEm: '2026-11-09T07:00:00.000Z' } };
+const LINHA_USO = 'Conta: Conta Um · 5 h: 21% (zera 17:00) · semana: 42% (zera 09/11 04:00)';
+// O painel na tela com Alfa na lista (os 2 modos), sem esperar o minuto da cenaT45
+async function cenaT48(h) {
+  conversa(h, h.repos, U(120), { titulo: 'Alfa', minAtras: 10 });
+  h.lista = grupoG(h, [U(120)]);
+  abas(h, []);
+  await falarTg(h, '/painel');
+  return naTela(h);
+}
+
+test('T48 1. lerUsoClaude que devolve o uso: o /painel manda o painel com dados.uso igual ao USO e o html comeca pela linha da conta, nos 2 modos', async () => {
+  for (const [modoPainel, topo] of [['vscode', '<h3>Igual ao VS Code</h3>'], ['padrao', '<h3>Abas abertas:']]) {
+    const h = montar({ modoPainel, lerUsoClaude: () => USO });
+    await cenaT48(h);
+    assert.deepEqual(painel(h).uso, USO, modoPainel);
+    assert.ok(enviado(h)?.html.startsWith(`<p>${LINHA_USO}</p>${topo}`), `${modoPainel}: ${enviado(h)?.html}`);
+  }
+});
+
+test('T48 2. lerUsoClaude que devolve null, que lanca ou ausente: os dados sem a chave uso, o painel sai como antes e nada quebra (nem linha de log do erro); o par com o uso ganha a linha', async () => {
+  const casos = [
+    ['null', () => null],
+    ['lanca', () => { throw new Error('falha-de-teste-t48'); }],
+    ['texto', () => 'Conta Um'],
+    ['ausente', undefined],
+  ];
+  for (const modoPainel of ['vscode', 'padrao']) {
+    for (const [nome, ler] of casos) {
+      const h = montar({ modoPainel, lerUsoClaude: ler });
+      await cenaT48(h);
+      assert.ok(painel(h), `${modoPainel}/${nome}: o painel saiu`);
+      assert.equal(Object.hasOwn(painel(h), 'uso'), false, `${modoPainel}/${nome}`);
+      assert.ok(enviado(h)?.html.startsWith('<h3>'), `${modoPainel}/${nome}: ${enviado(h)?.html}`);
+      assert.ok(!logs(h).some((l) => l.includes('falha-de-teste-t48')), `${modoPainel}/${nome}: sem log do erro`);
+    }
+    const g = montar({ modoPainel, lerUsoClaude: () => USO }); // o par
+    await cenaT48(g);
+    assert.ok(enviado(g)?.html.startsWith(`<p>${LINHA_USO}</p><h3>`), enviado(g)?.html);
+  }
+});
+
+test('T48 3. painel vivo: +31 s com o MESMO uso = nenhuma edicao; o pct da sessao muda, +31 s = 1 edicao com o percentual novo', async () => {
+  let uso = USO;
+  const h = montar({ lerUsoClaude: () => uso });
+  const id = await cenaT48(h);
+  h.tg.zerar();
+  h.t += 31 * 1000;
+  await h.p.esperarTelegram(1000);
+  await bombear(h.p);
+  assert.deepEqual(edicoes(h, id), [], 'o mesmo uso: o vivo nao edita');
+  uso = { ...USO, sessao: { ...USO.sessao, pct: 55 } };
+  h.t += 31 * 1000;
+  await h.p.esperarTelegram(1000);
+  await bombear(h.p);
+  const ed = edicoes(h, id);
+  assert.equal(ed.length, 1, 'uma edicao');
+  assert.ok(ed[0].html.startsWith('<p>Conta: Conta Um · 5 h: 55% (zera 17:00) · semana: 42% (zera 09/11 04:00)</p>'), ed[0].html);
+  assert.equal(painel(h).uso.sessao.pct, 55);
+});
+
+test('T48 4. [Sincronizar] (modo VS Code): a edicao do toque leva o uso E o sincronizadoEm juntos (a linha da conta em cima, a marca da T45 na linha do modo rua)', async () => {
+  const h = montar({ lerUsoClaude: () => USO });
+  const id = await cenaT45(h);
+  const t1 = h.t;
+  await tocarJa(h, 'p:s', id);
+  assert.deepEqual(painel(h).uso, USO);
+  assert.equal(painel(h).sincronizadoEm, iso(t1));
+  const ed = edicoes(h, id).at(-1);
+  assert.ok(ed && ed.html.startsWith(`<p>${LINHA_USO}</p><h3>Igual ao VS Code</h3>`) && ed.html.includes(marcaSinc(t1)), ed?.html);
+});
+
+test('T48 6. rodar (fonte): o lerUsoClaude sai do contaPainelDoConfig(cfg).ligada, 1 vez so, lendo a pasta do log do porteiro; os imports da lib', () => {
+  const fonte = fs.readFileSync(new URL('../porteiro.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const ini = fonte.indexOf('async function rodar(');
+  const fim = fonte.slice(ini + 1).search(/\n(?:async )?function /);
+  const rodar = fim === -1 ? fonte.slice(ini) : fonte.slice(ini, ini + 1 + fim);
+  const inicio = rodar.indexOf('criarPorteiro({');
+  const chamada = rodar.slice(inicio, rodar.indexOf('});', inicio));
+  const esperada = 'lerUsoClaude: contaPainelDoConfig(cfg).ligada ? () => lerUsoClaude({ dir: path.dirname(C.logFile) }) : null,';
+  assert.ok(chamada.includes(esperada), esperada);
+  assert.equal(chamada.split('lerUsoClaude:').length, 2, '1 vez so');
+  assert.ok(rodar.indexOf('const C = caminhosDo(') < inicio, 'o C (com o logFile) antes');
+  assert.match(fonte, /^import \{ lerUsoClaude \} from '\.\/lib\/uso-claude\.mjs';/m);
+  const ateConfig = fonte.slice(0, fonte.indexOf("/lib/config.mjs';")); // o fim do import do config (sem a forma de import aqui: a guarda 12d)
+  assert.match(ateConfig.slice(ateConfig.lastIndexOf('import {')), /\bcontaPainelDoConfig\b/, 'importado do lib/config.mjs');
+});
+
+test('T48 7. painel vivo com o lerUsoClaude de verdade (arquivos de mentira): o Monitor regrava as contas mudando so a fracao de segundo dos resets_at, +31 s = nenhuma edicao; o desvio pros 2 lados do minuto cheio (59:59.613 e depois 00:00.294 do minuto seguinte), +31 s = nenhuma edicao; o percent muda, +31 s = 1 edicao', async () => {
+  // Defeito medido em 06/12/2026: o Monitor regrava o resets_at a cada ~2 min com outra fracao de segundo; o zeraEm com
+  // os milissegundos fazia o vivo reeditar o painel sem nada visivel mudar (PLANO-TELEGRAM.md, T48, item 3). E o desvio
+  // e pros 2 lados do minuto cheio (19:59:59.613 e 20:00:00.294): truncar trocava 17:00 por 16:59 e reeditava.
+  const dir = pastaTemp('porteiro-t48-uso-');
+  const EMAIL = 'fulano@exemplo.test';
+  const fetched = T0 / 1000;
+  fs.writeFileSync(path.join(dir, ARQ_TICK), JSON.stringify({ ts: fetched, pid: 123, active: EMAIL, fetched }));
+  const comFracao = (fracao) => [`2026-11-07T20:00:00.${fracao}+00:00`, `2026-11-09T07:00:00.${fracao}+00:00`];
+  const gravarContas = (sessao, semana, pct) => fs.writeFileSync(path.join(dir, ARQ_CONTAS), JSON.stringify({
+    [EMAIL]: {
+      display: 'Conta Um',
+      reset_session: sessao,
+      last_usage: {
+        limits: [
+          { key: 'session', percent: pct, resets_at: sessao },
+          { key: 'weekly_all', percent: 42, resets_at: semana },
+        ],
+        fetched,
+      },
+    },
+  }));
+  gravarContas(...comFracao('447076'), 21);
+  const h = montar({ lerUsoClaude: () => lerUsoDaLib({ dir, agoraMs: T0 + MIN }) });
+  const id = await cenaT48(h);
+  assert.ok(enviado(h)?.html.startsWith(`<p>${LINHA_USO}</p>`), enviado(h)?.html);
+  gravarContas(...comFracao('010618'), 21); // so a fracao de segundo
+  h.tg.zerar();
+  h.t += 31 * 1000;
+  await h.p.esperarTelegram(1000);
+  await bombear(h.p);
+  assert.deepEqual(edicoes(h, id), [], 'so a fracao de segundo mudou: o vivo nao edita');
+  assert.deepEqual(painel(h).uso, USO);
+  // o caso real: antes do minuto cheio e depois do minuto cheio seguinte = o mesmo minuto arredondado
+  for (const [sessao, semana] of [
+    ['2026-11-07T19:59:59.613038+00:00', '2026-11-09T06:59:59.613062+00:00'],
+    ['2026-11-07T20:00:00.294362+00:00', '2026-11-09T07:00:00.294362+00:00'],
+  ]) {
+    gravarContas(sessao, semana, 21);
+    h.t += 31 * 1000;
+    await h.p.esperarTelegram(1000);
+    await bombear(h.p);
+    assert.deepEqual(edicoes(h, id), [], `desvio em volta do minuto cheio (${sessao}): o vivo nao edita`);
+    assert.deepEqual(painel(h).uso, USO);
+  }
+  gravarContas(...comFracao('010618'), 55); // o par: o percent muda
+  h.t += 31 * 1000;
+  await h.p.esperarTelegram(1000);
+  await bombear(h.p);
+  const ed = edicoes(h, id);
+  assert.equal(ed.length, 1, 'uma edicao');
+  assert.ok(ed[0].html.startsWith('<p>Conta: Conta Um · 5 h: 55% (zera 17:00) · semana: 42% (zera 09/11 04:00)</p>'), ed[0].html);
+  assert.equal(painel(h).uso.sessao.pct, 55);
 });

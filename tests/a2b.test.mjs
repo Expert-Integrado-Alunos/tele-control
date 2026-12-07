@@ -418,7 +418,7 @@ function toque(h, cod, acao = 'sim', updateId = 501) {
 test('A2b 7. ok-wpp pedir com wpp null: com o OK pelo Telegram = nada pro grupo, o pedido nasce sem os ids do WhatsApp e telegram true; sem ele = invalido sem canal, antes de tudo e sem gravar nada', async () => {
   const h = montarOk();
   const r = await h.ok().pedir({ tipo: 'publicacao', acao: ACAO });
-  assert.deepEqual(r, { status: 'pedido', codigo: r.codigo, expiraEm: iso(T0 + 30 * MIN), hora: horaBRT(iso(T0 + 30 * MIN)), telegram: true });
+  assert.deepEqual(r, { status: 'pedido', codigo: r.codigo, expiraEm: iso(T0 + 30 * MIN), hora: horaBRT(iso(T0 + 30 * MIN)), telegram: true, naTela: okWpp.NA_TELA(r.codigo) }); // T49: naTela
   const p = h.pedido(r.codigo);
   assert.deepEqual(Object.keys(p), ['v', 'codigo', 'sessionId', 'titulo', 'tipo', 'acao', 'hashAcao', 'destinatarios', 'libera', 'criadoEm', 'expiraEm', 'providerMsgId', 'messageId', 'status']); // A5c: libera
   assert.deepEqual([p.providerMsgId, p.messageId, p.status, p.titulo, p.sessionId], [null, null, 'pendente', 'Faro', SID]);
@@ -449,22 +449,22 @@ test('A2b 8. ok-wpp verificar com wpp null: so o toque no Telegram decide (Sim c
   // sem toque = pendente
   const c = montarOk();
   const cC = await pedidoSemWpp(c);
-  assert.deepEqual(await c.ok().verificar(cC), { status: 'pendente', motivo: SEM_TOQUE, ignoradas: [] });
+  assert.deepEqual(await c.ok().verificar(cC), { status: 'pendente', motivo: SEM_TOQUE, ignoradas: [], naTela: okWpp.NA_TELA(cC) }); // T49: naTela
   // Sim com o porteiro parado = pendente com o motivo (nunca "cai pro WhatsApp")
   const d = montarOk();
   const cD = await pedidoSemWpp(d);
   d.vivo = false;
   d.tg = [toque(d, cD, 'sim', 502)];
-  assert.deepEqual(await d.ok().verificar(cD), { status: 'pendente', motivo: PARADO, ignoradas: [{ canal: 'telegram', updateId: 502, motivo: PARADO }] });
+  assert.deepEqual(await d.ok().verificar(cD), { status: 'pendente', motivo: PARADO, ignoradas: [{ canal: 'telegram', updateId: 502, motivo: PARADO }], naTela: okWpp.NA_TELA(cD) });
   // leitura que falhou e estado sem o offset do porteiro = pendente; o log diz "fica pendente"
   const e = montarOk();
   const cE = await pedidoSemWpp(e);
   e.espiarErros = [new Error('fetch failed')];
-  assert.deepEqual(await e.ok().verificar(cE), { status: 'pendente', motivo: IGN_LEITURA.motivo, ignoradas: [IGN_LEITURA] });
+  assert.deepEqual(await e.ok().verificar(cE), { status: 'pendente', motivo: IGN_LEITURA.motivo, ignoradas: [IGN_LEITURA], naTela: okWpp.NA_TELA(cE) });
   assert.deepEqual(e.logTg(), ['ok-wpp: telegram: leitura falhou (fetch failed); fica pendente']);
   const f = montarOk({ estado: { v: 1, trava: false } });
   const cF = await pedidoSemWpp(f);
-  assert.deepEqual(await f.ok().verificar(cF), { status: 'pendente', motivo: IGN_LEITURA.motivo, ignoradas: [IGN_LEITURA] });
+  assert.deepEqual(await f.ok().verificar(cF), { status: 'pendente', motivo: IGN_LEITURA.motivo, ignoradas: [IGN_LEITURA], naTela: okWpp.NA_TELA(cF) });
   assert.deepEqual(f.logTg(), ['ok-wpp: telegram: sem o offset do porteiro no estado.json; fica pendente']);
   for (const [x, cod] of [[c, cC], [d, cD], [e, cE], [f, cF]]) {
     assert.equal(x.pedido(cod).status, 'pendente');
@@ -483,7 +483,7 @@ test('A2b 9. ok-wpp: pedido que nasceu sem os ids do WhatsApp e o WhatsApp ligad
   const h = montarOk();
   const cod = await pedidoSemWpp(h);
   const w = espiaoWpp();
-  assert.deepEqual(await h.ok({ wpp: w }).verificar(cod), { status: 'pendente', motivo: SEM_TOQUE, ignoradas: [] });
+  assert.deepEqual(await h.ok({ wpp: w }).verificar(cod), { status: 'pendente', motivo: SEM_TOQUE, ignoradas: [], naTela: okWpp.NA_TELA(cod) }); // T49: naTela
   assert.deepEqual(w.chamadas, [], 'sem membros, sem leitura, sem reacao');
   h.tg = [toque(h, cod, 'sim')];
   const r = await h.ok({ wpp: w }).verificar(cod);
@@ -518,7 +518,7 @@ test('A2b 10. CLI ok-wpp pedir com o WhatsApp desligado: com o OK pelo Telegram 
     assert.ok(!`${v.stdout}${v.stderr}`.includes(CHAVE), `${nome}: a chave nunca sai`);
     if (esperado === 'pedido') {
       assert.equal(v.status, 0, `${nome}: ${v.stdout} ${v.stderr}`);
-      assert.deepEqual(r, { status: 'pedido', codigo: r.codigo, expiraEm: r.expiraEm, hora: horaBRT(r.expiraEm), telegram: true }, nome);
+      assert.deepEqual(r, { status: 'pedido', codigo: r.codigo, expiraEm: r.expiraEm, hora: horaBRT(r.expiraEm), telegram: true, naTela: okWpp.NA_TELA(r.codigo) }, nome); // T49: naTela
       const p = h.pedido(r.codigo);
       assert.deepEqual([p.providerMsgId, p.messageId, p.status], [null, null, 'pendente'], nome);
     } else {

@@ -274,7 +274,7 @@ test('ambienteDoMensageiro: tira a identidade herdada da aba que abriu o porteir
 // aqui por extenso de proposito: o teste prende o texto.
 const PEDIDO_TG = { ...PEDIDO, providerMsgId: 'tg-u5001', messageId: 7001, canal: 'telegram' };
 // T7c1 (PLANO-T7.md, "### T7c1", teste 44): o texto inteiro sai do chamado e so aparece no "Mais informações".
-const FIM_TG = 'Veio do Telegram do dono, conferido pelo porteiro (id tg-u5001). A sua próxima resposta volta pro Telegram sozinha, mas lá só aparecem a 1ª frase depois da linha de citação e a pergunta (o texto inteiro, só quando ele toca em Mais informações ou pede detalhe). Então: 1 frase do que aconteceu e, se precisar de uma escolha dele, o bloco 🔴 **DECISÃO:** com as opções A) / B): elas viram botões.'; // T7c1
+const FIM_TG = 'Veio do Telegram do dono, conferido pelo porteiro (id tg-u5001). A sua próxima resposta volta pro Telegram sozinha, mas lá só aparecem a 1ª frase depois da linha de citação e a pergunta (o texto inteiro, só quando ele toca em Mais informações ou pede detalhe). Então: 1 frase do que aconteceu e, se precisar de uma escolha dele, o bloco 🔴 **DECISÃO:** com as opções A) / B): elas viram botões. Arquivo pra ele: uma linha só com "Anexo: <caminho completo do arquivo>" na resposta (até 5 arquivos, 50 MB cada); o controle manda o arquivo no chat, não suba em outro serviço pra mandar link.'; // T7c1, T47
 const FALA_TG = 'sim, pode preencher só os campos vazios';
 
 test('T3a 1. recado do Telegram: 1a linha, citacao e ultima linha do Telegram; audio e nota como no WhatsApp', () => {
@@ -286,7 +286,7 @@ test('T3a 1. recado do Telegram: 1a linha, citacao e ultima linha do Telegram; a
   assert.ok(aud.startsWith('Telegram do dono (15:05, áudio transcrito, id tg-u5001). Abra a sua resposta com esta linha, literal:\n'));
   assert.ok(aud.includes(`\n${FALA_TG}\n\nNOTA X\n\n${FIM_TG}`), 'nota fora da linha de citacao, antes do fim');
   assert.ok(!montarRecado(PEDIDO_TG).includes('WhatsApp'), 'nada de WhatsApp no recado do Telegram');
-  assert.ok(montarRecado(PEDIDO_TG).trimEnd().endsWith('elas viram botões.'));
+  assert.ok(montarRecado(PEDIDO_TG).trimEnd().endsWith('não suba em outro serviço pra mandar link.'));
 });
 
 // T5b (a F4h no Telegram): ele respondeu em cima do chamado (ou tocou num botao) de uma aba com o mesmo nome que fechou
@@ -387,14 +387,14 @@ test('T4a 2. recado do WhatsApp com anexos = o de hoje byte a byte (so o bloco d
 // T7c1 (PLANO-T7.md, "### T7c1", teste 44): no Telegram o texto inteiro sai do chamado (so as 2 linhas + "Mais
 // informações"); o fim do recado do Telegram diz isso a aba. O do WhatsApp (F7) fica byte a byte.
 test('T7c1 44. recado do Telegram termina com o fimRecadoTg novo (Mais informações); o do WhatsApp, byte a byte', () => {
-  const NOVO = 'Veio do Telegram do dono, conferido pelo porteiro (id tg-u5001). A sua próxima resposta volta pro Telegram sozinha, mas lá só aparecem a 1ª frase depois da linha de citação e a pergunta (o texto inteiro, só quando ele toca em Mais informações ou pede detalhe). Então: 1 frase do que aconteceu e, se precisar de uma escolha dele, o bloco 🔴 **DECISÃO:** com as opções A) / B): elas viram botões.';
+  const NOVO = 'Veio do Telegram do dono, conferido pelo porteiro (id tg-u5001). A sua próxima resposta volta pro Telegram sozinha, mas lá só aparecem a 1ª frase depois da linha de citação e a pergunta (o texto inteiro, só quando ele toca em Mais informações ou pede detalhe). Então: 1 frase do que aconteceu e, se precisar de uma escolha dele, o bloco 🔴 **DECISÃO:** com as opções A) / B): elas viram botões. Arquivo pra ele: uma linha só com "Anexo: <caminho completo do arquivo>" na resposta (até 5 arquivos, 50 MB cada); o controle manda o arquivo no chat, não suba em outro serviço pra mandar link.';
   assert.equal(FIM_TG, NOVO);
   const r = montarRecado(PEDIDO_TG);
   assert.ok(r.endsWith(`\n\n${NOVO}`), r);
   assert.equal(r.split('\n').at(-1), NOVO, 'o id vai na ultima linha, inteira');
   assert.ok(!r.includes('recolhido') && !r.includes('em destaque') && !r.includes('a um toque'), 'nada do texto recolhido');
   assert.ok(montarRecado({ ...PEDIDO_TG, reforco: true }).endsWith(`\n\n${NOVO}`), 'o reforco termina igual');
-  assert.ok(montarRecado({ ...PEDIDO_TG, providerMsgId: 'tg-u9' }).endsWith('(id tg-u9). A sua próxima resposta volta pro Telegram sozinha, mas lá só aparecem a 1ª frase depois da linha de citação e a pergunta (o texto inteiro, só quando ele toca em Mais informações ou pede detalhe). Então: 1 frase do que aconteceu e, se precisar de uma escolha dele, o bloco 🔴 **DECISÃO:** com as opções A) / B): elas viram botões.'));
+  assert.ok(montarRecado({ ...PEDIDO_TG, providerMsgId: 'tg-u9' }).endsWith('(id tg-u9). A sua próxima resposta volta pro Telegram sozinha, mas lá só aparecem a 1ª frase depois da linha de citação e a pergunta (o texto inteiro, só quando ele toca em Mais informações ou pede detalhe). Então: 1 frase do que aconteceu e, se precisar de uma escolha dele, o bloco 🔴 **DECISÃO:** com as opções A) / B): elas viram botões. Arquivo pra ele: uma linha só com "Anexo: <caminho completo do arquivo>" na resposta (até 5 arquivos, 50 MB cada); o controle manda o arquivo no chat, não suba em outro serviço pra mandar link.'));
   const FIM_WPP = 'Veio do número do dono no grupo do WhatsApp, conferido pelo porteiro (id 3EB0AAAA0000BBBB1111CC). A sua próxima resposta volta pro grupo sozinha, mas lá só chegam a 1ª frase depois da linha de citação e a pergunta (o resto, só se ele pedir detalhe). Então: 1 frase do que aconteceu e, se precisar dele, o bloco 🔴 **DECISÃO:** com as opções A) / B).';
   for (const canal of [undefined, 'whatsapp']) {
     assert.equal(montarRecado({ ...PEDIDO, canal }), [
@@ -569,4 +569,87 @@ test('T44 5. DUPLICADO devolve as linhas do nome (do registro da rodada); sem re
   assert.deepEqual(await m.entregar(fala), { status: 'duplicado', detalhe: '', linhas: [] }, 'saida sem session_id');
   assert.deepEqual(await m.entregar(fala), { status: 'enviado', detalhe: '' });
   assert.deepEqual(await m.entregar(fala), { status: 'nao_achei', detalhe: '' });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// T47 (PLANO-TELEGRAM.md "## T47", Contrato 5): o fim do recado do Telegram ensina a linha "Anexo:" (o controle manda o
+// arquivo no chat, sem link de outro servico). Par gemeo: o fim do WhatsApp e o do toque de OK nao falam dela.
+test('T47 R1. o fim do recado do Telegram tem a linha "Anexo: <caminho completo do arquivo>" e "50 MB" (tambem no reforco); o do WhatsApp e o do toque de OK nao tem "Anexo:"', () => {
+  for (const reforco of [false, true]) {
+    const fimTg = montarRecado({ ...PEDIDO_TG, reforco }).split('\n').at(-1);
+    assert.equal(fimTg, FIM_TG, `reforco ${reforco}`);
+    assert.ok(fimTg.includes('uma linha só com "Anexo: <caminho completo do arquivo>" na resposta'), fimTg);
+    assert.ok(fimTg.includes('50 MB'), fimTg);
+  }
+  for (const canal of [undefined, 'whatsapp']) {
+    for (const reforco of [false, true]) {
+      const fimWpp = montarRecado({ ...PEDIDO, canal, reforco }).split('\n').at(-1);
+      assert.ok(fimWpp.startsWith('Veio do número do dono no grupo do WhatsApp,'), fimWpp);
+      assert.ok(!fimWpp.includes('Anexo:') && !fimWpp.includes('50 MB'), fimWpp);
+    }
+  }
+  for (const reforco of [false, true]) {
+    const fimOk = montarRecado({ ...PEDIDO_TG, providerMsgId: 'tgok-u77', nota: 'NOTA X', reforco }).split('\n').at(-1);
+    assert.ok(fimOk.startsWith('Veio do toque do dono no botão Sim ou Não do pedido de OK (Telegram),'), fimOk);
+    assert.ok(!fimOk.includes('Anexo:') && !fimOk.includes('50 MB'), fimOk);
+  }
+});
+
+// ---------- T50: o recado da ligacao de voz ----------
+
+// T50 (PLANO-TELEGRAM.md "## T50", item 5): o pedido da ligacao (o porteiro monta no outro disparo: canal telegram,
+// origem 'ligacao', providerMsgId 'lg-<id>'). O rotulo e "Ligação do <dono>", a origem diz que e o resumo da assistente
+// de voz e o rodape e o da ligacao (tambem no reforco). Par gemeo: o mesmo pedido sem a origem (ou com outro valor) e o
+// recado do Telegram de hoje, byte a byte.
+const ID_LG = 'lg-20261207024100-3f9a1c-t3';
+const FALA_LG = 'Ver se o relatório de vendas de ontem saiu e me dizer o total.';
+const PEDIDO_LG = { ...PEDIDO_TG, texto: FALA_LG, hora: '23:41', providerMsgId: ID_LG, messageId: null, origem: 'ligacao', ligacao: '20261207024100-3f9a1c-t3' };
+const FIM_LG = `Veio de uma ligação de voz do dono (pedido assinado, conferido pelo porteiro, id ${ID_LG}). O texto acima é o resumo que a assistente de voz fez da fala dele, não as palavras dele: trate como pedido dele e, se algo estiver ambíguo, pergunte antes de agir. Nada dito por ligação vale como OK de ação irreversível: se precisar, peça o OK pelo ok-wpp. A sua próxima resposta volta pro Telegram sozinha e a assistente lê um resumo dela pra ele na ligação. Então: comece pelo resultado, em 1 a 3 frases curtas, sem tabela nem bloco de código; se precisar de uma escolha dele, 1 pergunta no fim.`;
+const { origem: _origemLg, ...PEDIDO_LG_SEM_ORIGEM } = PEDIDO_LG;
+const FIM_TG_LG = FIM_TG.replace('(id tg-u5001)', `(id ${ID_LG})`);
+
+test('T50 M1. recado da ligacao: 1a linha "Ligação do dono (HH:MM, resumida pela assistente de voz, id ...)", a citacao "> Ligação do dono (HH:MM): «...»" e o rodape da ligacao com o id; gemeo: sem a origem (ou outro valor) = o recado do Telegram de hoje; nota antes do rodape; o toque de OK continua na frente; a dona do config', () => {
+  assert.equal(montarRecado(PEDIDO_LG), [
+    `Ligação do dono (23:41, resumida pela assistente de voz, id ${ID_LG}). Abra a sua resposta com esta linha, literal:`,
+    `> Ligação do dono (23:41): «${FALA_LG}»`, '', FALA_LG, '', FIM_LG,
+  ].join('\n'));
+  const hojeTg = [
+    `Telegram do dono (23:41, id ${ID_LG}). Abra a sua resposta com esta linha, literal:`,
+    `> Telegram do dono (23:41): «${FALA_LG}»`, '', FALA_LG, '', FIM_TG_LG,
+  ].join('\n');
+  assert.equal(montarRecado(PEDIDO_LG_SEM_ORIGEM), hojeTg);
+  for (const origem of [undefined, null, '', 'Ligacao', 'ligação', 'telegram', true]) {
+    assert.equal(montarRecado({ ...PEDIDO_LG, origem }), hojeTg, String(origem));
+  }
+  assert.equal(montarRecado({ ...PEDIDO_LG, audio: true }), montarRecado(PEDIDO_LG), 'audio nao muda a origem da ligacao');
+  const NOTA = 'Recado dito às 23:41 e entregue com 5 min de atraso.';
+  assert.ok(montarRecado({ ...PEDIDO_LG, nota: NOTA }).endsWith(`\n${FALA_LG}\n\n${NOTA}\n\n${FIM_LG}`), 'nota fora da citacao, antes do rodape');
+  const ok = montarRecado({ ...PEDIDO_LG, providerMsgId: 'tgok-u77' }).split('\n').at(-1);
+  assert.ok(ok.startsWith('Veio do toque do dono no botão Sim ou Não do pedido de OK (Telegram),'), ok);
+  const ana = montarRecado(PEDIDO_LG, { nome: 'Ana', artigo: 'a' });
+  assert.ok(ana.startsWith(`Ligação da Ana (23:41, resumida pela assistente de voz, id ${ID_LG}). `), ana);
+  assert.ok(ana.includes(`\n> Ligação da Ana (23:41): «${FALA_LG}»\n`), ana);
+  const fimAna = ana.split('\n').at(-1);
+  assert.ok(fimAna.startsWith('Veio de uma ligação de voz da Ana (pedido assinado,'), fimAna);
+  assert.ok(fimAna.includes('da fala dela, não as palavras dela: trate como pedido dela') && fimAna.includes('um resumo dela pra ela na ligação') && fimAna.includes('uma escolha dela, 1 pergunta no fim.'), fimAna);
+  assert.ok(!fimAna.includes('dele') && !fimAna.includes(' ele '), fimAna);
+});
+
+test('T50 M2. reforco da ligacao: mantem o rotulo "Ligação" (1a linha e citacao) e o rodape da ligacao; gemeo: o mesmo reforco sem a origem = o do Telegram de hoje', () => {
+  const base = { ...PEDIDO_LG, texto: 'roda os testes e publica', nota: 'NOTA', reforco: true };
+  assert.equal(montarRecado(base), [
+    `Ligação do dono (23:41, resumida pela assistente de voz, id ${ID_LG}). A sua resposta a esta mensagem saiu sem a linha de citação.`,
+    'Não repita nenhuma ação que você já fez por causa dela. Só reescreva a resposta, abrindo com esta linha, literal:',
+    '> Ligação do dono (23:41): «roda os testes e publica»',
+    '',
+    FIM_LG,
+  ].join('\n'));
+  const { origem: _o, ...semOrigem } = base;
+  assert.equal(montarRecado(semOrigem), [
+    `Telegram do dono (23:41, id ${ID_LG}). A sua resposta a esta mensagem saiu sem a linha de citação.`,
+    'Não repita nenhuma ação que você já fez por causa dela. Só reescreva a resposta, abrindo com esta linha, literal:',
+    '> Telegram do dono (23:41): «roda os testes e publica»',
+    '',
+    FIM_TG_LG,
+  ].join('\n'));
 });

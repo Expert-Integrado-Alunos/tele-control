@@ -21,6 +21,7 @@ import {
   classificarResposta,
   codigoDeSaida,
   montarMensagemPedido,
+  NA_TELA,
 } from '../ok-wpp.mjs';
 import { NUMERO_DONO, NUMERO_ROBO } from './lib/dados-whatsapp.mjs';
 
@@ -465,7 +466,7 @@ test('verificar: membros ou leitura do grupo com erro = pendente sem efeito; con
     const membrosOriginal = h.wpp.membros;
     quebrar(h);
     const r = await ok.verificar(cod);
-    assert.deepEqual(r, { status: 'pendente', motivo, ignoradas: [] }, nome);
+    assert.deepEqual(r, { status: 'pendente', motivo, ignoradas: [], naTela: NA_TELA(cod) }, nome); // T49: naTela
     assert.equal(h.markers(), null, nome);
     assert.deepEqual(h.reacoes, [], nome);
     assert.equal(h.pedido(cod).status, 'pendente', `${nome}: o pedido segue valendo`);
@@ -568,7 +569,7 @@ test('verificar: copia no pessoal ausente = pendente; copia enviada por robo = i
   a.t = T0 + MIN;
   responder(a, 'sim', { cita: x.prov, copia: false });
   assert.deepEqual(await x.ok.verificar(x.cod), {
-    status: 'pendente', motivo: 'esperando a copia do numero pessoal', ignoradas: [],
+    status: 'pendente', motivo: 'esperando a copia do numero pessoal', ignoradas: [], naTela: NA_TELA(x.cod),
   });
   assert.equal(a.markers(), null);
   assert.deepEqual(a.reacoes, []);
@@ -901,7 +902,7 @@ test('R2 leitura pessoal com erro = pendente sem efeito; de volta = ok com o mes
   h.t = T0 + 2 * MIN;
   h.aoLer = (inst) => { if (inst === 'pessoal') throw new Error('Z-API 502'); };
   assert.deepEqual(await ok.verificar(cod), {
-    status: 'pendente', motivo: 'nao consegui ler o grupo pelo numero pessoal agora; tenta de novo', ignoradas: [],
+    status: 'pendente', motivo: 'nao consegui ler o grupo pelo numero pessoal agora; tenta de novo', ignoradas: [], naTela: NA_TELA(cod),
   });
   semEfeito(h, cod);
   h.aoLer = null;

@@ -5595,3 +5595,56 @@ test('429 3. leitura parada por 429 ha 2 min = 1 aviso pelo portao (hora e esper
   for (let m = 3; m <= 5; m++) await minutoTg(h2, t2, m);
   assert.deepEqual(avisosPortao(h2), [], 'parada de 1 min: nem aviso nem volta');
 });
+
+// ---------- T46: o sinal de lido no config.json (PLANO-TELEGRAM.md, "T46", contrato 4; o par do telegram.voz da T17b) ----------
+
+test('T46 C1. lerConfigTelegram: telegram.lido === false = lido: false no retorno; ausente, true, "nao", 0 (e outro valor) = sem a chave lido (ligado); o resto do retorno nao muda', () => {
+  const dir = pastaTemp('porteiro-tg-lido-');
+  const cfg = (c) => fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(c));
+  cfg({ telegram: { ligado: true, lido: false } });
+  assert.deepEqual(lerConfigTelegram(dir), { canalPrincipal: 'telegram', ligado: true, lido: false });
+  for (const outro of [undefined, true, 'nao', 0, null, 'false', {}]) {
+    cfg({ telegram: { ligado: true, lido: outro } });
+    const r = lerConfigTelegram(dir);
+    assert.deepEqual(r, { canalPrincipal: 'telegram', ligado: true }, String(outro));
+    assert.ok(!('lido' in r), `${String(outro)}: sem a chave lido`);
+  }
+  cfg({ canalPrincipal: 'whatsapp', telegram: { ligado: false, sonda: true, voz: false, resolvidas: 'manter', lido: false } });
+  assert.deepEqual(lerConfigTelegram(dir), { canalPrincipal: 'whatsapp', ligado: false, sonda: true, voz: false, resolvidas: 'manter', lido: false });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// ---------- T47 (PLANO-TELEGRAM.md, "T47", contrato 4): o arquivo da resposta que sai pelo parou guardado ----------
+// O molde e o "parou guardado" do T17b 1 (a aba parou ANTES de a entrega ser registrada). O duble daqui nao tem
+// enviarArquivo: o teste poe um que grava a chamada como os outros metodos.
+
+test('T47 6. a resposta pelo parou guardado com anexos: o arquivo sai 1 vez so, depois do texto, em cima da fala dele', async () => {
+  const x = montar({ canalPrincipal: 'whatsapp' });
+  x.tg.enviarArquivo = (pedido) => {
+    x.tg.chamadas.push({ metodo: 'enviarArquivo', args: [pedido] });
+    return { ok: true, messageId: 950, bytes: 2097152 };
+  };
+  const arq = path.join(pastaTemp('porteiro-tg-t47-'), 'arq.pdf');
+  fs.writeFileSync(arq, 'conteudo de arq.pdf');
+  aba(x, 'S1', 'Faro');
+  const { messageId: tela } = await chamadoNaTela(x, 'S1', 'Faro');
+  ligarTg(x);
+  await ligarRua(x);
+  const u = msgTg(x, 'Manda o relatório.', { respondeA: tela });
+  await lerTg(x, [u]); // a fala sai pro mensageiro e fica em voo (o enviado ainda nao foi aplicado)
+  assert.equal(x.entregas.length, 1, 'a fala foi pro mensageiro');
+  transcript(x, 'S1', [peer(x.entregas.at(-1), iso(x.t + 1000))]);
+  x.t += MIN;
+  evento(x, { ...parou(x, 'S1', { final: FALA_T17 }), anexos: [arq] });
+  await x.cru.passoEventos();
+  await bombear(x.cru);
+  assert.ok(logs(x).some((l) => l.includes('a aba ja tinha respondido (parou guardado); resposta vai pro Telegram')), logs(x).join('\n'));
+  x.tg.zerar();
+  for (let i = 0; i < 3; i++) await x.p.esperarTelegram(15000);
+  const arqs = x.tg.de('enviarArquivo').map((c) => c.args[0]);
+  assert.deepEqual(arqs, [{ caminho: arq, legenda: 'Faro: arq.pdf', responderA: mid(u), silencioso: false }], 'o arquivo sai 1 vez so');
+  const iTexto = x.tg.chamadas.findIndex((c) => c.metodo === 'enviar' && c.args[0].responderA === mid(u));
+  const iArq = x.tg.chamadas.findIndex((c) => c.metodo === 'enviarArquivo');
+  assert.ok(iTexto >= 0 && iArq > iTexto, `o texto antes do arquivo: ${JSON.stringify(x.tg.chamadas.map((c) => c.metodo))}`);
+  assert.equal(temLinha(x, 'Telegram: arquivo enviado (S1; arq.pdf; 2.0 MB)'), 1, logs(x).join('\n'));
+});

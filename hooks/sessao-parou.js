@@ -119,6 +119,17 @@ async function processar(bruto) {
     finalTs = resposta.ts;
     fonteFinal = 'transcript';
   }
+  // T47 (PLANO-TELEGRAM.md, "T47", contrato 2): as linhas `Anexo: <caminho absoluto>` saem do final ANTES da cauda e das
+  // marcas (a pergunta antes da linha continua sendo a ultima linha) e vao no evento como `anexos`, so quando houver.
+  // O mesmoFinal acima compara o texto de antes da separacao, de proposito.
+  const sep = lib.separarAnexos(final);
+  final = sep.texto;
+  // T47 D2: a resposta era so o anexo (sobrou so espaco) = o final diz o que vai, com os nomes (o ultimo pedaco do
+  // caminho, com \ ou /); a cauda e as marcas veem este texto.
+  if (sep.anexos.length > 0 && final.trim() === '') {
+    const nomes = sep.anexos.map((c) => String(c).split(/[\\/]/).filter(Boolean).pop() || String(c));
+    final = `Segue o arquivo: ${nomes.join(', ')}.`;
+  }
 
   const ev = {
     v: 1,
@@ -135,6 +146,8 @@ async function processar(bruto) {
     marcas: lib.marcas(final),
     fonteFinal,
   };
+  // T47: sem anexo, o evento sai como antes (sem a chave `anexos`).
+  if (sep.anexos.length > 0) ev.anexos = sep.anexos;
   // T21 (PLANO-TELEGRAM.md, "T21", contrato 2): a conversa roda num terminal do Orca = so a PRESENCA do
   // ORCA_TERMINAL_HANDLE (o Orca poe em todo terminal que abre). Nenhum valor de variavel do Orca vai pro evento
   // (ORCA_AGENT_HOOK_TOKEN e segredo). Sem a variavel, o evento sai como antes (sem a chave `app`).

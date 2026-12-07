@@ -408,12 +408,64 @@ describe('permissao do app no porteiro', () => {
     assert.equal(temR(h.tg.chamadas), false);
   });
 
-  test('9. cancelado de outro tipo (estado fabricado) = "não vale mais", como antes', async () => {
+  // T49: o OK digitado no chat da aba vale igual ao botao; a aba cancela na-tela em QUALQUER tipo (sem-resposta segue so
+  // na permissao do app)
+  test('9a. T49: cancelado na tela de outro tipo (publicação) = fecha com fim na-tela e o bloco some, como a permissão', async () => {
     const h = montar({ prefixo: 'perm-' });
     const { p } = await comOkNaAba(h, { tipo: 'publicacao', validadeMin: 30 });
     h.t += 1000;
     mudarPedido(h, p.codigo, { status: 'cancelado', canceladoEm: iso(h.t), motivoCancelamento: 'na-tela' });
     await h.p.esperarTelegram(2000);
+    assert.equal(okDe(h, p.codigo).fim, 'na-tela');
+    assert.ok(okDe(h, p.codigo).fechadoEm);
+    assert.equal(temR(h.tg.chamadas), false);
+    assert.ok(!JSON.stringify(h.tg.chamadas).includes('Respondido na tela do computador às'), 'o some tira o bloco: a linha nao aparece');
+  });
+
+  test('9b. (gêmeo do 9a) cancelado sem resposta de outro tipo (estado fabricado) = "não vale mais", como antes', async () => {
+    const h = montar({ prefixo: 'perm-' });
+    const { p } = await comOkNaAba(h, { tipo: 'publicacao', validadeMin: 30 });
+    h.t += 1000;
+    mudarPedido(h, p.codigo, { status: 'cancelado', canceladoEm: iso(h.t), motivoCancelamento: 'sem-resposta' });
+    await h.p.esperarTelegram(2000);
     assert.equal(okDe(h, p.codigo).fim, 'nao-vale');
   });
+
+  // T49 (item 7): o Sim tocado (segurado: o offset nao passa dele) num pedido de outro tipo + a aba cancela na-tela = o
+  // toque e solto (o offset volta a andar) e nenhum recado de toque chega depois. Gemeo: sem o cancelado, o toque segue
+  // segurado e o Nao tocado depois (celular que nao atualizou a tela) vira recado pra aba.
+  for (const cancela of [true, false]) {
+    test(`10${cancela ? 'a' : 'b'}. T49: Sim segurado num pedido de publicação ${cancela ? '+ cancelado na tela = o toque é solto e nenhum recado de toque chega depois' : 'sem cancelar (gêmeo) = segue segurado e o Não depois vira recado'}`, async () => {
+      const h = montar({ prefixo: 'perm-' });
+      const { p, tela } = await comOkNaAba(h, { tipo: 'publicacao', validadeMin: 30 });
+      const v0 = ultimaVersao(h, tela); // a tela com o teclado, antes do toque
+      const u = await tocarNaAba(h, p, 'sim', tela);
+      assert.equal(recadosOk(h).length, 1, 'o recado do Sim chegou');
+      assert.equal(estado(h).okTg.segurar, u.update_id);
+      h.t += 1000;
+      if (cancela) mudarPedido(h, p.codigo, { status: 'cancelado', canceladoEm: iso(h.t), motivoCancelamento: 'na-tela' });
+      await h.p.esperarTelegram(2000);
+      await bombear(h.cru);
+      assert.equal(estado(h).okTg.segurar, cancela ? null : u.update_id, cancela ? 'o toque foi solto' : 'o toque segue segurado');
+      const marca = h.tg.chamadas.length;
+      const n = toqueNaTela(h, p, 'nao', { messageId: tela, texto: semTags(v0.classico), botoes: v0.botoes });
+      h.tg.lotes.push([n]);
+      await h.p.esperarTelegram(5000);
+      await bombear(h.cru);
+      h.t += 5 * MIN; // nada chega depois (nem um reforco do recado do Sim)
+      await h.p.passoMinuto();
+      await h.p.esperarTelegram(2000);
+      await bombear(h.cru);
+      if (cancela) {
+        assert.deepEqual(respostas(desde(h, marca)), ['Esse pedido já foi respondido.']);
+        assert.equal(recadosOk(h).length, 1, 'nenhum recado de toque depois do cancelado');
+        assert.equal(estado(h).okTg.segurar, null);
+        assert.ok(estado(h).tg.offset > n.update_id, `o offset voltou a andar (${estado(h).tg.offset})`);
+      } else {
+        assert.equal(recadosOk(h).length, 2, 'o Nao virou recado');
+        assert.equal(estado(h).okTg.segurar, n.update_id);
+        assert.equal(estado(h).tg.offset, n.update_id, 'o offset fica no toque segurado');
+      }
+    });
+  }
 });

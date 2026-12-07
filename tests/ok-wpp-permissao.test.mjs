@@ -161,7 +161,7 @@ test('6. cancelar: mesma sessao, pendente e permissao -> cancelado com o motivo;
   }
 });
 
-test('7. cancelar sem motivo = sem-resposta; motivo desconhecido, outra sessao, outro tipo e pedido decidido = invalido', async () => {
+test('7. cancelar sem motivo = sem-resposta; motivo desconhecido, outra sessao, sem-resposta em outro tipo e pedido decidido = invalido; na-tela em outro tipo cancela (T49)', async () => {
   const h = montar();
   const ok = h.ok();
   const a = await ok.pedir({ tipo: 'permissao', acao: ACAO, validadeMin: '10' });
@@ -171,8 +171,10 @@ test('7. cancelar sem motivo = sem-resposta; motivo desconhecido, outra sessao, 
   const outra = h.ok({ env: { ...h.env, CLAUDE_CODE_SESSION_ID: OUTRA } });
   assert.equal((await outra.cancelar(b.codigo, 'na-tela')).motivo, 'pedido de outra sessao');
   const pub = await ok.pedir({ tipo: 'publicacao', acao: 'Publicar o site' });
-  assert.equal((await ok.cancelar(pub.codigo, 'na-tela')).motivo, 'so pedido de permissao do app se cancela');
+  assert.equal((await ok.cancelar(pub.codigo, 'sem-resposta')).motivo, 'sem-resposta so vale no pedido de permissao do app');
   assert.equal(h.pedido(pub.codigo).status, 'pendente');
+  assert.equal((await ok.cancelar(pub.codigo, 'na-tela')).status, 'cancelado'); // T49: o na-tela vale pra qualquer tipo
+  assert.equal(h.pedido(pub.codigo).motivoCancelamento, 'na-tela');
   h.tg = [toque(h, b.codigo, 'sim')];
   assert.equal((await ok.verificar(b.codigo)).status, 'ok');
   assert.equal((await ok.cancelar(b.codigo, 'na-tela')).motivo, 'ja usado');

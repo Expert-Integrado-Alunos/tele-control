@@ -718,10 +718,10 @@ test('T14c 1. estado de antes com as conclusoes (painelTg.concluidas): ignorado 
   assert.deepEqual(d.esperando.map((x) => x.sid), [U(29)]);
   assert.deepEqual(daParadas(d), ESPERADO_PARADAS);
   assert.deepEqual(d.fechadas, []);
-  assert.deepEqual(Object.keys(estado(h).painelTg).sort(), ['conferidoEm', 'tocadas']);
+  assert.deepEqual(Object.keys(estado(h).painelTg).sort(), ['conferidoEm', 'sincronizadoEm', 'tocadas']);
   mexer(h, (e) => { e.painelTg = 'lixo'; });
   await falarTg(h, '/painel');
-  assert.deepEqual(Object.keys(estado(h).painelTg).sort(), ['conferidoEm', 'tocadas']);
+  assert.deepEqual(Object.keys(estado(h).painelTg).sort(), ['conferidoEm', 'sincronizadoEm', 'tocadas']);
   assert.deepEqual(estado(h).painelTg.tocadas, {});
 });
 

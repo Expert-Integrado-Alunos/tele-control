@@ -3,7 +3,7 @@
 // Rodar: node --test --test-reporter=tap "tests/telegram.test.mjs" "tests/formato-tg.test.mjs"
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pastaTemp } from './lib/pasta-temp.cjs';
 import { criarTelegram as criarTelegramReal } from '../telegram.mjs';
@@ -857,6 +857,203 @@ describe('T17a: enviarVoz', () => {
   });
 });
 
+// ---------- T47: enviarArquivo (o arquivo do PC direto no chat, sendDocument/sendVideo multipart) ----------
+
+describe('T47: enviarArquivo', () => {
+  const CONTEUDO = Buffer.from('%PDF de mentira: o adaptador nao confere o conteudo, so o tamanho');
+  const dormirReal = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  async function ate(condicao, ms = 2000) {
+    for (const fim = Date.now() + ms; !condicao() && Date.now() < fim;) await dormirReal(5);
+    return condicao();
+  }
+  function arquivo(nome, conteudo = CONTEUDO) {
+    const caminho = join(pastaTemp('tg-arquivo-'), nome);
+    writeFileSync(caminho, conteudo);
+    return caminho;
+  }
+  const metodoDe = (url) => String(url).slice(String(url).lastIndexOf('/') + 1);
+
+  test('A1. .pdf = 1 sendDocument multipart: chat_id fixo, document (Blob do tamanho e nome do arquivo), caption cortada em 1024, notificacao e citacao; {ok, messageId, bytes}', async () => {
+    const caminho = arquivo('relatorio.pdf');
+    const { tg, fetch } = novo([ok({ message_id: 931 })]);
+    const legenda = `${'x'.repeat(1023)}📎 resto`;
+    const r = await tg.enviarArquivo({ caminho, legenda, responderA: '77', silencioso: true, chat_id: 999 });
+    assert.deepEqual(r, { ok: true, messageId: 931, bytes: CONTEUDO.length });
+    assert.equal(fetch.chamadas.length, 1);
+    const c = fetch.chamadas[0];
+    assert.equal(c.url, `${BASE}sendDocument`);
+    assert.ok(c.bruto instanceof FormData, 'corpo multipart');
+    assert.equal(c.opts.headers, undefined, 'sem Content-Type: o fetch poe o boundary');
+    assert.ok(c.opts.signal instanceof AbortSignal);
+    const f = c.bruto;
+    assert.equal(f.get('chat_id'), String(CHAT_ID_DONO), 'o chat fixo da criacao, nunca o do chamador');
+    const doc = f.get('document');
+    assert.ok(doc instanceof Blob);
+    assert.equal(doc.size, CONTEUDO.length);
+    assert.equal(doc.name, 'relatorio.pdf');
+    assert.ok(Buffer.from(await doc.arrayBuffer()).equals(CONTEUDO));
+    assert.equal(f.get('caption'), 'x'.repeat(1023), 'cortada em 1024 sem partir o par substituto');
+    assert.equal(f.get('disable_notification'), 'true');
+    assert.deepEqual(JSON.parse(f.get('reply_parameters')), { message_id: 77, allow_sending_without_reply: true });
+    assert.deepEqual([...f.keys()].sort(), ['caption', 'chat_id', 'disable_notification', 'document', 'reply_parameters']);
+
+    const s = novo([ok({ message_id: 932 })]);
+    assert.deepEqual(await s.tg.enviarArquivo({ caminho, responderA: 'torto' }), { ok: true, messageId: 932, bytes: CONTEUDO.length });
+    const g = s.fetch.chamadas[0].bruto;
+    assert.equal(g.get('disable_notification'), 'false');
+    assert.equal(g.has('caption'), false, 'sem legenda = sem caption');
+    assert.equal(g.has('reply_parameters'), false, 'responderA invalido = sem citacao');
+  });
+
+  test('A2. .mp4 e .MP4 = sendVideo, campo video e supports_streaming "true"; par gemeo .mov = sendDocument sem supports_streaming', async () => {
+    for (const nome of ['clipe.mp4', 'CLIPE.MP4']) {
+      const caminho = arquivo(nome);
+      const { tg, fetch } = novo([ok({ message_id: 940 })]);
+      assert.deepEqual(await tg.enviarArquivo({ caminho }), { ok: true, messageId: 940, bytes: CONTEUDO.length });
+      const f = fetch.chamadas[0].bruto;
+      assert.equal(fetch.chamadas[0].url, `${BASE}sendVideo`, nome);
+      assert.equal(f.get('video').name, nome);
+      assert.equal(f.get('video').size, CONTEUDO.length);
+      assert.equal(f.get('supports_streaming'), 'true');
+      assert.equal(f.has('document'), false);
+    }
+    const { tg, fetch } = novo([ok({ message_id: 941 })]);
+    assert.deepEqual(await tg.enviarArquivo({ caminho: arquivo('clipe.mov') }), { ok: true, messageId: 941, bytes: CONTEUDO.length });
+    const f = fetch.chamadas[0].bruto;
+    assert.equal(fetch.chamadas[0].url, `${BASE}sendDocument`);
+    assert.equal(f.get('document').name, 'clipe.mov');
+    assert.equal(f.has('video'), false);
+    assert.equal(f.has('supports_streaming'), false);
+  });
+
+  test('A3. nome passado manda no nome do arquivo; sem nome (ou vazio) = o nome do arquivo no disco', async () => {
+    const caminho = arquivo('rel-2026-12.pdf');
+    const { tg, fetch } = novo([ok({ message_id: 1 }), ok({ message_id: 2 }), ok({ message_id: 3 })]);
+    await tg.enviarArquivo({ caminho, nome: 'Relatório de dezembro.pdf' });
+    await tg.enviarArquivo({ caminho });
+    await tg.enviarArquivo({ caminho, nome: '' });
+    assert.deepEqual(fetch.chamadas.map((c) => c.bruto.get('document').name), ['Relatório de dezembro.pdf', 'rel-2026-12.pdf', 'rel-2026-12.pdf']);
+  });
+
+  test('A4. sem rede: nao existe ou pasta = sumiu; 0 byte = vazio; acima de 50 MB (arquivo esparso) = grande; caminho vazio ou que nao e texto = ok:false sem motivo', async () => {
+    const { tg, fetch } = novo([]);
+    const dir = pastaTemp('tg-arquivo-sem-rede-');
+    const sumiu = { ok: false, erro: 'enviarArquivo: arquivo nao encontrado', motivo: 'sumiu' };
+    assert.deepEqual(await tg.enviarArquivo({ caminho: join(dir, 'nao-existe.pdf') }), sumiu);
+    assert.deepEqual(await tg.enviarArquivo({ caminho: dir }), sumiu, 'pasta no lugar de arquivo');
+    const vazio = join(dir, 'vazio.pdf');
+    writeFileSync(vazio, '');
+    assert.deepEqual(await tg.enviarArquivo({ caminho: vazio }), { ok: false, erro: 'enviarArquivo: arquivo vazio', motivo: 'vazio' });
+    const grande = join(dir, 'grande.mp4');
+    writeFileSync(grande, '');
+    truncateSync(grande, 50 * 1024 * 1024 + 1);
+    const t0 = Date.now();
+    assert.deepEqual(await tg.enviarArquivo({ caminho: grande }), { ok: false, erro: 'enviarArquivo: passa de 50 MB', motivo: 'grande' });
+    assert.ok(Date.now() - t0 < 1000, `sem ler o arquivo (${Date.now() - t0} ms)`);
+    for (const caminho of ['', null, 42, undefined]) {
+      assert.deepEqual(await tg.enviarArquivo({ caminho }), { ok: false, erro: 'enviarArquivo: sem caminho' }, String(caminho));
+    }
+    assert.deepEqual(await tg.enviarArquivo(), { ok: false, erro: 'enviarArquivo: sem caminho' });
+    assert.equal(fetch.chamadas.length, 0, 'nenhuma chamada da API');
+
+    // exatamente 50 MB ainda vai
+    const limite = join(dir, 'limite.mp4');
+    writeFileSync(limite, '');
+    truncateSync(limite, 50 * 1024 * 1024);
+    const l = novo([ok({ message_id: 950 })]);
+    assert.deepEqual(await l.tg.enviarArquivo({ caminho: limite }), { ok: true, messageId: 950, bytes: 50 * 1024 * 1024 });
+    assert.equal(l.fetch.chamadas[0].bruto.get('video').size, 50 * 1024 * 1024);
+  });
+
+  test('A5. fora da fila do adaptador: com um upload pendurado, o texto disparado depois sai antes; 2 uploads seguidos = o 2o so chama a API depois que o 1o terminou', async () => {
+    const caminho = arquivo('pesado.pdf');
+    let soltar;
+    const pendurado = new Promise((resolve) => { soltar = resolve; });
+    const metodos = [];
+    const fetch = async (url) => {
+      const metodo = metodoDe(url);
+      metodos.push(metodo);
+      if (metodo === 'sendDocument') { await pendurado; return ok({ message_id: 1 }); }
+      return ok({ message_id: 2 });
+    };
+    const tg = criarTelegram({ token: TOKEN, fetch, dormir: async () => {}, intervaloMs: 0 });
+    let uploadTerminou = false;
+    const upload = tg.enviarArquivo({ caminho }).then((r) => { uploadTerminou = true; return r; });
+    assert.ok(await ate(() => metodos.includes('sendDocument')), 'o upload ja chamou a API');
+    const texto = await Promise.race([tg.enviar({ classico: 'resposta de outra aba' }), dormirReal(2000).then(() => 'preso')]);
+    assert.notEqual(texto, 'preso', 'o texto nao espera o upload');
+    assert.equal(texto.ok, true);
+    assert.equal(texto.messageId, 2);
+    assert.equal(uploadTerminou, false, 'o texto saiu com o upload ainda pendurado');
+    soltar();
+    assert.deepEqual(await upload, { ok: true, messageId: 1, bytes: CONTEUDO.length });
+    assert.deepEqual(metodos, ['sendDocument', 'sendMessage']);
+
+    // par gemeo: 2 uploads seguidos = 1 por vez
+    const segundo = arquivo('segundo.pdf');
+    let soltar1;
+    const p1 = new Promise((resolve) => { soltar1 = resolve; });
+    const nomes = [];
+    let primeiroRespondeu = false;
+    let primeiroJaTinhaRespondido = null;
+    const fetch2 = async (_url, opts) => {
+      const nome = opts.body.get('document').name;
+      nomes.push(nome);
+      if (nome === 'pesado.pdf') { await p1; primeiroRespondeu = true; return ok({ message_id: 11 }); }
+      primeiroJaTinhaRespondido = primeiroRespondeu;
+      return ok({ message_id: 12 });
+    };
+    const tg2 = criarTelegram({ token: TOKEN, fetch: fetch2, dormir: async () => {}, intervaloMs: 0 });
+    const um = tg2.enviarArquivo({ caminho });
+    const dois = tg2.enviarArquivo({ caminho: segundo });
+    assert.ok(await ate(() => nomes.length >= 1));
+    await dormirReal(50);
+    assert.deepEqual(nomes, ['pesado.pdf'], 'o 2o espera o 1o terminar');
+    soltar1();
+    assert.equal((await um).messageId, 11);
+    assert.equal((await dois).messageId, 12);
+    assert.deepEqual(nomes, ['pesado.pdf', 'segundo.pdf']);
+    assert.equal(primeiroJaTinhaRespondido, true);
+
+    // o arquivo que some enquanto espera a vez = sumiu, sem chamar a API
+    let soltar3;
+    const p3 = new Promise((resolve) => { soltar3 = resolve; });
+    const vistos = [];
+    const fetch3 = async (_url, opts) => { vistos.push(opts.body.get('document').name); await p3; return ok({ message_id: 21 }); };
+    const tg3 = criarTelegram({ token: TOKEN, fetch: fetch3, dormir: async () => {}, intervaloMs: 0 });
+    const some = arquivo('some.pdf');
+    const a = tg3.enviarArquivo({ caminho });
+    const b = tg3.enviarArquivo({ caminho: some });
+    assert.ok(await ate(() => vistos.length >= 1));
+    rmSync(some);
+    soltar3();
+    assert.equal((await a).ok, true);
+    assert.deepEqual(await b, { ok: false, erro: 'enviarArquivo: arquivo nao encontrado', motivo: 'sumiu' });
+    assert.deepEqual(vistos, ['pesado.pdf']);
+  });
+
+  test('A6. erro da API (400) = {ok:false, erro, codigo: 400}, sem lancar, sem tentar de novo e sem a chave no erro; a fila segue; rede e 429 tambem sem a chave', async () => {
+    const caminho = arquivo('rel.pdf');
+    const r400 = novo([erro(400, `Bad Request: wrong file at https://api.telegram.org/bot${TOKEN}/sendDocument (${TOKEN})`), ok({ message_id: 961 })]);
+    const f = await r400.tg.enviarArquivo({ caminho });
+    assert.deepEqual(Object.keys(f).sort(), ['codigo', 'erro', 'ok']);
+    assert.equal(f.ok, false);
+    assert.equal(f.codigo, 400);
+    assert.match(f.erro, /^sendDocument: Bad Request: wrong file/);
+    assert.ok(!f.erro.includes(TOKEN) && !f.erro.includes('SEGREDO'), 'a chave nunca no erro');
+    assert.equal(r400.fetch.chamadas.length, 1, 'o envio nao tenta de novo');
+    assert.deepEqual(await r400.tg.enviarArquivo({ caminho }), { ok: true, messageId: 961, bytes: CONTEUDO.length }, 'a fila dos uploads segue depois da falha');
+
+    const caiu = Object.assign(new Error(`connect ECONNREFUSED https://api.telegram.org/bot${TOKEN}/sendDocument`), { code: 'ECONNREFUSED' });
+    const rede = await novo([caiu]).tg.enviarArquivo({ caminho });
+    assert.equal(rede.ok, false);
+    assert.equal(rede.codigo, 0);
+    assert.ok(!rede.erro.includes(TOKEN) && !rede.erro.includes('SEGREDO'), rede.erro);
+    const lento = await novo([erro(429, 'Too Many Requests: retry after 4', { parameters: { retry_after: 4 } })]).tg.enviarArquivo({ caminho });
+    assert.deepEqual(lento, { ok: false, erro: 'sendDocument: Too Many Requests: retry after 4', codigo: 429, esperarS: 4 });
+  });
+});
+
 // ---------- T29d: a pergunta da busca com resposta forcada (PLANO-TELEGRAM.md, "T29d") ----------
 
 describe('T29d: enviar com respostaForcada', () => {
@@ -997,5 +1194,39 @@ describe('T37a: fixar, desafixar e botão de link', () => {
     assert.match(r.erro, /dados e url/);
     assert.equal((await tg.editarBotoes(1, botoes)).ok, false);
     assert.equal(fetch.chamadas.length, 0);
+  });
+});
+
+// ---------- T46: reagir (o sinal de lido em cima da fala do dono; PLANO-TELEGRAM.md, "T46", contrato 1) ----------
+
+describe('T46: reagir', () => {
+  test('T46 A1. reagir(77, "👀") com chatId 42: 1 setMessageReaction com chat_id 42, message_id 77 e reaction [{type: "emoji", emoji: "👀"}]; devolve {ok: true}', async () => {
+    const fetch = falso();
+    const tg = criarTelegramReal({ token: TOKEN, chatId: 42, fetch, dormir: async () => {}, intervaloMs: 0 });
+    assert.deepEqual(await tg.reagir(77, '👀'), { ok: true });
+    assert.deepEqual(fetch.chamadas.map((c) => c.metodo), ['setMessageReaction']);
+    assert.deepEqual(fetch.chamadas[0].corpo, { chat_id: 42, message_id: 77, reaction: [{ type: 'emoji', emoji: '👀' }] });
+    assert.ok(!fetch.chamadas[0].bruto.includes('700100200'), 'nenhum chat fixo no corpo');
+  });
+
+  test('T46 A2. reagir com id que nao e inteiro positivo ou emoji que nao e texto nao vazio = {ok: false, erro: "reagir: ..."} sem rede; erro da API (400) e rede caida = ok false com erro, sem lancar e sem a chave', async () => {
+    const { tg, fetch } = novo([erro(400, 'Bad Request: REACTION_INVALID'), new Error('offline')]);
+    const ruins = [[0, '👀'], ['x', '👀'], [77, ''], [77, null], [-1, '👀'], [1.5, '👀'], [null, '👀'], [77, undefined], [77, 7], [77, ['👀']]];
+    for (const [id, emoji] of ruins) {
+      const r = await tg.reagir(id, emoji);
+      const qual = JSON.stringify([id, emoji ?? null]);
+      assert.equal(r.ok, false, qual);
+      assert.match(String(r.erro), /^reagir: /, qual);
+    }
+    assert.equal(fetch.chamadas.length, 0, 'nenhuma chamada da API');
+    const r400 = await tg.reagir(77, '👀');
+    assert.equal(r400.ok, false);
+    assert.equal(r400.codigo, 400);
+    assert.match(r400.erro, /REACTION_INVALID/);
+    const rRede = await tg.reagir(78, '👀');
+    assert.equal(rRede.ok, false);
+    assert.equal(typeof rRede.erro, 'string');
+    for (const r of [r400, rRede]) assert.ok(!r.erro.includes(TOKEN) && !r.erro.includes('SEGREDO'), r.erro);
+    assert.deepEqual(fetch.chamadas.map((c) => c.metodo), ['setMessageReaction', 'setMessageReaction']);
   });
 });

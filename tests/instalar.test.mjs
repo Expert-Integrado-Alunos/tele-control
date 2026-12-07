@@ -163,6 +163,31 @@ test('tirarBloco tira o bloco e a linha em branco antes; sem bloco nao mexe', ()
   assert.deepEqual(tirarBloco(original), { texto: original, tirou: false });
 });
 
+// T47 (PLANO-TELEGRAM.md "## T47", Contrato 5): o bloco ganha no fim a linha "Anexo:" (o Tele Control manda o arquivo no
+// chat). Quem ja tem o bloco de antes recebe o miolo novo no lugar, sem duplicar. Textos por extenso de proposito.
+const BLOCO_ANTES_T47 = [
+  '## Tele Control (perguntas que chegam no celular)',
+  '- Quando eu precisar decidir algo, termine a resposta com uma linha que começa com "DECISÃO:", a pergunta e as opções.',
+  '- Quando eu tiver que fazer alguma coisa fora daqui (login, aprovar, olhar uma tela), termine com "Fica com você:" e a lista.',
+  '- Pergunta curta pra mim: deixe a pergunta sozinha na última linha, terminando com "?".',
+  '- Sem nada pra mim, não termine a resposta com pergunta.',
+].join('\n');
+const LINHA_T47 = '- Arquivo pra mim pelo Telegram: escreva na resposta uma linha só com "Anexo: <caminho completo do arquivo>" (até 5, 50 MB cada). O Tele Control manda o arquivo no chat; não suba em outro serviço pra mandar link.';
+
+test('T47 B1. o bloco termina com a linha "Anexo:"; porBloco num CLAUDE.md com o bloco antigo troca o miolo e fica com a linha 1 vez, sem duplicar o bloco nem mexer no texto de fora', () => {
+  assert.equal(BLOCO_CLAUDE_MD, `${BLOCO_ANTES_T47}\n${LINHA_T47}`);
+  for (const eol of ['\n', '\r\n']) {
+    const antes = ['# Minhas regras', '- uma', '', ''].join(eol);
+    const depois = ['', '', '## Depois do bloco', '- duas', ''].join(eol);
+    const velho = antes + [MARCA_INICIO, BLOCO_ANTES_T47.replace(/\n/g, eol), MARCA_FIM].join(eol) + depois;
+    const novo = porBloco(velho);
+    assert.equal(novo, antes + [MARCA_INICIO, BLOCO_CLAUDE_MD.replace(/\n/g, eol), MARCA_FIM].join(eol) + depois, JSON.stringify(eol));
+    assert.equal(novo.split(MARCA_INICIO).length, 2, 'um bloco so');
+    assert.equal(novo.split(LINHA_T47).length, 2, 'a linha 1 vez so');
+    assert.equal(porBloco(novo), novo, 'de novo = o mesmo texto');
+  }
+});
+
 // ---------- .vbs de inicio ----------
 test('vbsDeInicio chama o .vbs do repo com o caminho entre aspas e a marca na 1a linha', () => {
   const v = vbsDeInicio(REPO);

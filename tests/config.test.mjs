@@ -117,3 +117,16 @@ test('T38. modoPainelDoConfig: so painel.modo === "vscode" liga o espelho; ausen
     assert.deepEqual(modoPainelDoConfig(cfg), { modo: 'padrao' }, JSON.stringify(cfg) ?? String(cfg));
   }
 });
+
+test('T48. contaPainelDoConfig: so painel.conta === false tira a linha da conta do painel; ausente, true, 0, "nao", bloco torto ou cfg torto = ligada', async () => {
+  const { contaPainelDoConfig } = await modulo();
+  assert.deepEqual(contaPainelDoConfig({ painel: { conta: false } }), { ligada: false });
+  assert.deepEqual(contaPainelDoConfig({ painel: { foco: '🟢 Ativos', modo: 'vscode', conta: false } }), { ligada: false });
+  for (const cfg of [
+    {}, null, undefined, [], 'x', 7, { painel: {} }, { painel: { conta: true } }, { painel: { conta: 0 } }, { painel: { conta: 'nao' } },
+    { painel: { conta: 'false' } }, { painel: { conta: null } }, { painel: { conta: [false] } }, { painel: false }, { painel: 'conta' },
+    { painel: [false] }, { painel: null }, { conta: false }, { telegram: { painel: { conta: false } } },
+  ]) {
+    assert.deepEqual(contaPainelDoConfig(cfg), { ligada: true }, JSON.stringify(cfg) ?? String(cfg));
+  }
+});
