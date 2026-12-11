@@ -646,7 +646,7 @@ test('T14 1. Esperando = toda conversa com pergunta, aberta ou fechada (a fechad
   await falarTg(h, '/painel'); // a poda corre no salvar: o 2o painel ja sai sem o que venceu
   await falarTg(h, '/painel');
   const d = painel(h);
-  assert.deepEqual(d.esperando.map((x) => [x.sid, x.fechada === true]), [[U(31), true], [U(30), false], [U(29), true]]);
+  assert.deepEqual(d.esperando.map((x) => [x.sid, x.fechada === true]), [[U(29), true], [U(30), false], [U(31), true]]); // T51: a mais recente primeiro
   const up = estado(h).ultimosParou;
   assert.deepEqual([Object.hasOwn(up, U(31)), Object.hasOwn(up, U(39)), Object.hasOwn(up, U(41))], [true, false, false], 'poda: pergunta 30 dias, o resto 24 h');
   const html = enviado(h).html;

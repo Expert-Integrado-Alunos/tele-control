@@ -6573,6 +6573,9 @@ export function criarPorteiro({
 
   // T38 (PLANO-TELEGRAM.md, "T38"): a marca "fechada" do painel padrao = sem processo E sem aba aberta no VS Code (abas
   // ilegiveis = so sem processo, como antes). O `fechada` do itensPendencias nao muda (T25, situacao e WhatsApp).
+  // T51 (PLANO-TELEGRAM.md, "T51"; o dono: «a conversa mais recente em cima, e a mais antiga embaixo»): Esperando e
+  // Aguardando = a pergunta mais recente primeiro (o `ms` do item; sem hora legivel no fim); Trabalhando = a que comecou
+  // a trabalhar por ultimo primeiro (mexeuDe; sem hora = agora); empate pelo titulo. O itensPendencias segue crescente.
   function dadosPainelCru(e, vivas, agoraMs) {
     const todos = itensPendencias(e, vivas, agoraMs);
     const abas = abasAbertasAgora(agoraMs); // T38
@@ -6638,18 +6641,29 @@ export function criarPorteiro({
     const comPergunta = (x) => ({
       titulo: x.titulo, hora: x.horaIso ?? null, texto: x.resto, sid: x.sid, ...(x.fechada && !abaAberta(x.sid, abas) ? { fechada: true } : {}), // T38
     });
+    // T51: a pergunta mais recente primeiro; ms Infinity (sem hora legivel) no fim, sem a conta Infinity - Infinity
+    const recentes = [...itens].sort((a, b) => {
+      const fa = Number.isFinite(a.ms);
+      const fb = Number.isFinite(b.ms);
+      if (fa !== fb) return fa ? -1 : 1;
+      return (fa ? b.ms - a.ms : 0) || a.titulo.localeCompare(b.titulo, 'pt-BR');
+    });
+    // T51: a que comecou a trabalhar por ultimo primeiro (sem hora nenhuma = agora, a regra das Paradas)
+    const trabalhando = outras.filter((s) => s.status === 'busy')
+      .map((s) => ({ ms: mexeuDe(s) ?? agoraMs, item: nome(s) }))
+      .sort((a, b) => b.ms - a.ms || a.item.titulo.localeCompare(b.item.titulo, 'pt-BR'));
     const d = {
       hora: iso(agoraMs),
       modoRua: e.modoRua.ligado === true,
       abertas: vivas.filter((s) => !fora.has(s.sessionId) && !centrais.has(s.sessionId)).length, // T33: so as que ficaram no painel
       bot: typeof tg?.usuarioBot === 'string' && tg.usuarioBot ? tg.usuarioBot : null,
-      esperando: itens.filter((x) => !x.aguardando).map(comPergunta),
-      trabalhando: outras.filter((s) => s.status === 'busy').map(nome),
+      esperando: recentes.filter((x) => !x.aguardando).map(comPergunta), // T51
+      trabalhando: trabalhando.map((x) => x.item), // T51
       paradas: paradas.map((x) => x.item),
       fechadas: fechadas.map((x) => x.item),
     };
     if (doVs?.erro) d.listaErro = true;
-    const ag = itens.filter((x) => x.aguardando); // T24
+    const ag = recentes.filter((x) => x.aguardando); // T24; T51: a mais recente primeiro
     if (ag.length) d.aguardando = ag.map((x) => ({ ...comPergunta(x), em: x.em }));
     // T33: a linha do fim. T35: com as postas, quantas; sem o foco, so quando a central tirou alguma
     if (fica) d.foco = { grupo: foco.grupo, fora: fora.size, ...(postas.size ? { postas: postas.size } : {}) };

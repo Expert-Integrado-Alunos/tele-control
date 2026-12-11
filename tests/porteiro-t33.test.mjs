@@ -234,7 +234,7 @@ test('T33 1. com o foco: so o grupo dele (2 janelas), o pedido de OK, a sem grup
   cena(h);
   await falarTg(h, '/painel');
   const d = painel(h);
-  assert.deepEqual(sids(d.esperando), [U(15), U(14), U(10)], 'a pergunta do foco, a da aberta que perguntou depois e o pedido de OK');
+  assert.deepEqual(sids(d.esperando), [U(10), U(14), U(15)], 'o pedido de OK, a da aberta que perguntou depois e a pergunta do foco'); // T51: a mais recente primeiro
   assert.deepEqual(sids(d.paradas), [U(13), U(9), U(8), U(1), U(2)], 'a aberta de outro grupo que mexeu depois, a sem grupo nova (aberta e fechada) e as do foco');
   assert.deepEqual(d.trabalhando, []);
   assert.deepEqual(d.fechadas.map((x) => [x.sid, x.grupo]), [[U(11), 'Prioridade']], 'a do foco da 2a janela, parada ha mais de 48 h');

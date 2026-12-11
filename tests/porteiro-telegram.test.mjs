@@ -4705,10 +4705,10 @@ test('T9 6 (T14). painel: esperando (parou que precisa dele, aberta ou fechada, 
     modoRua: false,
     abertas: 4,
     bot: null, // T10: sem o @ do bot (o duble nao passa pelo ligarTelegram)
-    esperando: [
-      { titulo: 'Alfa', hora: iso(aos('12:10')), texto: 'Publico?', sid: 'S-A' },
-      { titulo: 'Charlie', hora: iso(aos('12:20')), texto: 'Posso apagar a tabela velha?', sid: 'S-C', fechada: true }, // T14
+    esperando: [ // T51: a mais recente primeiro
       { titulo: 'Delta', hora: iso(aos('12:35')), texto: 'Pedido de OK (mensagem pra Ana): Mandar o resumo. Vale até 13:05.', sid: 'S-D' },
+      { titulo: 'Charlie', hora: iso(aos('12:20')), texto: 'Posso apagar a tabela velha?', sid: 'S-C', fechada: true }, // T14
+      { titulo: 'Alfa', hora: iso(aos('12:10')), texto: 'Publico?', sid: 'S-A' },
     ],
     trabalhando: [{ titulo: 'Bravo', sid: 'S-B' }],
     paradas: [{ titulo: 'Eco', sid: 'S-E' }],
@@ -4737,7 +4737,7 @@ test('T9 7 (T14). fechadas com pergunta: no Esperando, marcadas, na ordem da hor
   await lerTg(h, [msgTg(h, 'status')]);
   const d = painel(h);
   assert.equal(d.abertas, 0);
-  assert.deepEqual(d.esperando.map((x) => [x.titulo, x.fechada]), [['Alfa', true], ['Bravo', true], ['Charlie', true]]);
+  assert.deepEqual(d.esperando.map((x) => [x.titulo, x.fechada]), [['Charlie', true], ['Bravo', true], ['Alfa', true]]); // T51: a mais recente primeiro
   assert.ok(h.tg.de('enviar').at(-1).args[0].html.includes('<summary>🔴 Esperando você (3)</summary>'));
 });
 
@@ -4782,7 +4782,7 @@ test('T10 4. painel com o @ do bot: o nome de cada aba aberta vira link (esperan
   await lerTg(h, [msgTg(h, '/painel')]);
   const d = painel(h);
   assert.equal(d.bot, 'Teste_ControleBot');
-  assert.deepEqual(d.esperando.map((x) => x.sid), ['S-A', 'S-C']); // T14: a fechada com pergunta no Esperando, com o id (link)
+  assert.deepEqual(d.esperando.map((x) => x.sid), ['S-C', 'S-A']); // T14: a fechada com pergunta no Esperando, com o id (link); T51: a mais recente primeiro
   assert.deepEqual(d.trabalhando, [{ titulo: 'Bravo', sid: 'S-B' }]);
   assert.deepEqual(d.paradas, [{ titulo: 'Eco', sid: 'S-E' }]);
   const { html, classico } = h.tg.de('enviar').at(-1).args[0];

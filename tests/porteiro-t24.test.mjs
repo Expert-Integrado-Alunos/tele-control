@@ -436,14 +436,14 @@ test('T24 4. mover pelo Telegram: vai so a aba no Esperando pela pergunta (viva 
   await lerTg(h, [msgTg(h, '/painel')]);
   const d = painel(h);
   assert.deepEqual(d.esperando.map((x) => x.sid), [S(3)], 'o pedido de OK fica no Esperando');
-  assert.deepEqual(d.aguardando, [
-    { titulo: 'Alfa', hora: iso(aos('12:10')), texto: 'Publico?', sid: S(1), em: iso(agora) },
+  assert.deepEqual(d.aguardando, [ // T51: a pergunta mais recente primeiro
     { titulo: 'Bravo', hora: iso(aos('12:11')), texto: 'Publico?', sid: S(2), fechada: true, em: iso(agora) },
+    { titulo: 'Alfa', hora: iso(aos('12:10')), texto: 'Publico?', sid: S(1), em: iso(agora) },
   ]);
   assert.ok(!d.paradas.some((x) => [S(1), S(2)].includes(x.sid)) && !d.fechadas.some((x) => [S(1), S(2)].includes(x.sid)), 'em 1 grupo so');
   const { html } = h.tg.de('enviar').at(-1).args[0];
   assert.ok(html.includes('<details open><summary>🔴 Esperando você (1)</summary>'), html);
-  assert.ok(html.includes(`<details><summary>🔵 Aguardando (2)</summary><p><b><a href="${LINK(S(1))}">Alfa</a></b> · 12:10<br>Publico?</p>`), html);
+  assert.ok(html.includes(`<details><summary>🔵 Aguardando (2)</summary><p><b><a href="${LINK(S(2))}">Bravo</a></b> (fechada) · 12:11<br>Publico?</p><p><b><a href="${LINK(S(1))}">Alfa</a></b> · 12:10<br>Publico?</p>`), html); // T51
 });
 
 test('T24 5. voltar pelo grupo do WhatsApp: a aba do Aguardando volta pro Esperando; a que nao esta no Aguardando fica; a frase no grupo com o cabecalho; mover de novo a que ja esta no Aguardando = fica como estava', async () => {
@@ -468,7 +468,7 @@ test('T24 5. voltar pelo grupo do WhatsApp: a aba do Aguardando volta pro Espera
   assert.deepEqual(h.enviados.map((x) => x.texto), [`${CAB}\nVoltou pro Esperando você: Alfa.\nCharlie não está no Aguardando agora.`]);
   assert.ok(logs(h).some((l) => l.endsWith('aguardar da central (voltar): 1 de volta pro Esperando, 1 sem mudar')), logs(h).join('\n'));
   await lerTg(h, [msgTg(h, '/painel')]);
-  assert.deepEqual(painel(h).esperando.map((x) => x.sid), [S(1), S(2), S(3)]);
+  assert.deepEqual(painel(h).esperando.map((x) => x.sid), [S(3), S(2), S(1)]); // T51: a mais recente primeiro
   assert.equal(Object.hasOwn(painel(h), 'aguardando'), false, 'N = 0 = sem o grupo nos dados');
 });
 
@@ -480,13 +480,13 @@ test('T24 6. pedido de OK: com o registro do aguardar, a aba fica no Esperando p
   assert.deepEqual(Object.keys(estado(h).aguardando).sort(), [S(1), S(3)].sort());
   pedidoOk(h, { codigo: 'ABC234', sessionId: S(3) });
   await lerTg(h, [msgTg(h, '/painel')]);
-  assert.deepEqual(painel(h).esperando.map((x) => x.sid), [S(2), S(3)], 'Charlie no Esperando pelo OK');
+  assert.deepEqual(painel(h).esperando.map((x) => x.sid), [S(3), S(2)], 'Charlie no Esperando pelo OK'); // T51: o OK (12:29) antes da das 12:11
   assert.deepEqual(painel(h).aguardando.map((x) => x.sid), [S(1)]);
   assert.ok(estado(h).aguardando[S(3)], 'o registro fica');
   pedidoOk(h, { codigo: 'ABC234', sessionId: S(3), status: 'usado' });
   await lerTg(h, [msgTg(h, '/painel')]);
   assert.deepEqual(painel(h).esperando.map((x) => x.sid), [S(2)]);
-  assert.deepEqual(painel(h).aguardando.map((x) => x.sid), [S(1), S(3)], 'o OK saiu: o registro vale de novo');
+  assert.deepEqual(painel(h).aguardando.map((x) => x.sid), [S(3), S(1)], 'o OK saiu: o registro vale de novo'); // T51
   // voltar com o OK aberto
   pedidoOk(h, { codigo: 'ABC235', sessionId: S(3) });
   h.enviados.length = 0;
@@ -496,7 +496,7 @@ test('T24 6. pedido de OK: com o registro do aguardar, a aba fica no Esperando p
   assert.equal(estado(h).aguardando[S(3)], undefined);
   pedidoOk(h, { codigo: 'ABC235', sessionId: S(3), status: 'usado' });
   await lerTg(h, [msgTg(h, '/painel')]);
-  assert.deepEqual(painel(h).esperando.map((x) => x.sid), [S(2), S(3)], 'sem o registro: a pergunta no Esperando');
+  assert.deepEqual(painel(h).esperando.map((x) => x.sid), [S(3), S(2)], 'sem o registro: a pergunta no Esperando'); // T51
 });
 
 test('T24 7. guardas: so da central viva (outro `por` = so log), travado = so log, evento sem id ou com sessao invalida = so log, a mesma linha 1 vez so', async () => {
@@ -547,7 +547,7 @@ test('T24 8. volta sozinha: a aba no Aguardando que pergunta de novo volta pro E
   assert.deepEqual(h.entregas.map((p) => p.sessionId), [S(3)]);
   await lerTg(h, [msgTg(h, '/painel')]);
   const d = painel(h);
-  assert.deepEqual(d.esperando.map((x) => [x.sid, x.texto]), [[S(2), 'Publico?'], [S(1), 'Posso apagar a tabela velha?']]);
+  assert.deepEqual(d.esperando.map((x) => [x.sid, x.texto]), [[S(1), 'Posso apagar a tabela velha?'], [S(2), 'Publico?']]); // T51
   assert.equal(Object.hasOwn(d, 'aguardando'), false, 'a respondida sai dos dois');
 });
 
@@ -568,7 +568,7 @@ test('T24 9. tocada: o toque no nome de uma aba do Aguardando tira ela do painel
   await h.p.passoEventos();
   h.t += 31 * 1000;
   await lerTg(h, []);
-  assert.deepEqual(painel(h).esperando.map((x) => x.sid), [S(1), S(2), S(3)], 'mudou de lugar: volta no painel');
+  assert.deepEqual(painel(h).esperando.map((x) => x.sid), [S(3), S(2), S(1)], 'mudou de lugar: volta no painel'); // T51
   assert.equal(Object.hasOwn(estado(h).painelTg.tocadas, S(1)), false);
 });
 

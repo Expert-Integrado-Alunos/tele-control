@@ -376,7 +376,7 @@ test('T38 4. padrao: no Esperando e nas Paradas a fechada com aba aberta sai sem
   const fechadas = (v) => v.map((x) => [x.sid, Object.hasOwn(x, 'fechada') ? x.fechada : 'sem']);
   assert.equal(d.modo, 'padrao');
   assert.equal(Object.hasOwn(d, 'modoBotao'), false);
-  assert.deepEqual(fechadas(d.esperando), [[U(40), true], [U(41), 'sem']]);
+  assert.deepEqual(fechadas(d.esperando), [[U(41), 'sem'], [U(40), true]]); // T51: a pergunta mais recente primeiro
   assert.deepEqual(fechadas(d.paradas), [[U(43), true], [U(42), 'sem']]);
   msg(h, 'pendencias');
   await h.p.passoGrupo();
@@ -387,7 +387,7 @@ test('T38 4. padrao: no Esperando e nas Paradas a fechada com aba aberta sai sem
   abas(h, null);
   await falarTg(h, '/painel');
   d = painel(h);
-  assert.deepEqual(fechadas(d.esperando), [[U(40), true], [U(41), true]]);
+  assert.deepEqual(fechadas(d.esperando), [[U(41), true], [U(40), true]]); // T51
   assert.deepEqual(fechadas(d.paradas), [[U(43), true], [U(42), true]]);
 });
 

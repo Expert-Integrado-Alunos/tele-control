@@ -269,7 +269,7 @@ test('T25 1. fechada com 48 h vai pro Aguardando (em = a hora do passo, finalTs 
   await lerTg(h, [msgTg(h, '/painel')]);
   const d = painel(h);
   assert.deepEqual(d.esperando.map((x) => x.sid), [S(1)]);
-  assert.deepEqual(d.aguardando.map((x) => [x.sid, x.fechada, x.em]), [[S(2), true, iso(t1)], [S(3), true, iso(t2)]]);
+  assert.deepEqual(d.aguardando.map((x) => [x.sid, x.fechada, x.em]), [[S(3), true, iso(t2)], [S(2), true, iso(t1)]]); // T51: a pergunta mais recente primeiro
   h.enviados.length = 0;
   msg(h, { content: 'pendencias' });
   await h.p.passoGrupo();
@@ -329,7 +329,7 @@ test('T25 3. trazida de volta: o --voltar grava e.fixasNoEsperando e a regra nao
   await minutoEm(h, t1 + 3 * 24 * HORA);
   assert.equal(estado(h).aguardando[S(2)], undefined, 'a trazida de volta fica no Esperando');
   await lerTg(h, [msgTg(h, '/painel')]);
-  assert.deepEqual(painel(h).esperando.map((x) => x.sid), [S(1), S(2)]);
+  assert.deepEqual(painel(h).esperando.map((x) => x.sid), [S(2), S(1)]); // T51: a pergunta mais recente primeiro
 
   // a aba reabre, pergunta de novo e fecha: a regra volta a valer pra pergunta nova
   aba(h, S(2), 'Bravo');
