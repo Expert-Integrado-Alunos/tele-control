@@ -134,16 +134,23 @@ test('D2. cada recusa tem o seu motivo (e nenhuma lanca)', () => {
 
 // ---------- texto do pedido ----------
 
-test('T1. descrever: frase por ferramenta, mcp com o servidor, prefixo "A aba quer"', () => {
-  assert.equal(pt.descrever('Bash', { command: 'ls -la', description: 'Lista' }), 'A aba quer rodar no terminal: ls -la (Lista)');
+test('T1. descrever: frase por ferramenta, sem o comando nem o JSON (T52), mcp com o servidor, prefixo "A aba quer"', () => {
+  assert.equal(pt.descrever('Bash', { command: 'ls -la', description: 'Lista' }), 'A aba quer rodar um comando no terminal: Lista');
+  assert.equal(pt.descrever('Bash', { command: 'ls -la' }), 'A aba quer rodar um comando no terminal (o comando está em Mais informações)');
+  assert.equal(pt.descrever('Bash', {}), 'A aba quer rodar um comando no terminal (sem comando)');
+  assert.equal(pt.descrever('Bash', { command: '   ', description: '  ' }), 'A aba quer rodar um comando no terminal (sem comando)');
   assert.equal(pt.descrever('mcp__ccd_session__start_session', { title: 'Demo' }), 'A aba quer abrir uma sessão nova: Demo');
   assert.equal(pt.descrever('mcp__Claude_Browser__preview_start', { name: 'web' }), 'A aba quer abrir o navegador do app em web');
-  assert.equal(pt.descrever('mcp__terminal__run_in_terminal', { command: 'npm test' }), 'A aba quer rodar no terminal do app: npm test');
+  assert.equal(pt.descrever('mcp__terminal__run_in_terminal', { command: 'npm test' }), 'A aba quer rodar um comando no terminal do app (o comando está em Mais informações)');
+  assert.equal(pt.descrever('mcp__terminal__run_in_terminal', {}), 'A aba quer rodar um comando no terminal do app (sem comando)');
   assert.equal(pt.descrever('Write', { file_path: '/a/b.txt' }), 'A aba quer gravar o arquivo /a/b.txt');
   assert.equal(pt.descrever('Edit', { file_path: '/a/b.txt' }), 'A aba quer editar o arquivo /a/b.txt');
+  assert.equal(pt.descrever('NotebookEdit', { notebook_path: '/a/n.ipynb' }), 'A aba quer editar o arquivo /a/n.ipynb');
   assert.equal(pt.descrever('WebFetch', { url: 'https://exemplo.com' }), 'A aba quer abrir a página https://exemplo.com');
-  assert.equal(pt.descrever('mcp__pipedrive__update_deal', { id: 1 }), 'A aba quer usar update_deal (pipedrive): {"id":1}');
+  assert.equal(pt.descrever('mcp__pipedrive__update_deal', { id: 1 }), 'A aba quer usar update_deal (pipedrive)');
   assert.equal(pt.descrever('Glob', null), 'A aba quer usar Glob');
+  assert.equal(pt.descrever('', { id: 1 }), 'A aba quer usar uma ferramenta');
+  assert.equal(typeof pt.descrever('Bash', { command: 'ls' }), 'string', 'a forma nao muda (o hook global carrega este arquivo)');
 });
 
 test('T2. mascarar: senha, chave, Bearer, usuario:senha na URL e sequencia longa viram ***', () => {
@@ -153,13 +160,62 @@ test('T2. mascarar: senha, chave, Bearer, usuario:senha na URL e sequencia longa
   assert.equal(pt.mascarar('curl -H "Authorization: Bearer abc.def"'), 'curl -H "Authorization: Bearer ***');
   assert.equal(pt.mascarar('git clone https://eu:segredo@host/r.git'), 'git clone https://eu:***@host/r.git');
   assert.equal(pt.mascarar(`chave ${longa} fim`), 'chave *** fim');
-  assert.match(pt.descrever('Bash', { command: `echo ${longa}` }), /echo \*\*\*/);
+  // T52: o comando mascarado se prova no detalhar; a frase (a description) segue mascarada
+  assert.equal(pt.detalhar('Bash', { command: `echo ${longa}` }), 'echo ***');
+  assert.match(pt.descrever('Bash', { command: 'ls', description: `usa ${longa}` }), /usa \*\*\*/);
 });
 
 test('T3. descrever corta em 700 caracteres com reticencias', () => {
-  const r = pt.descrever('Bash', { command: 'palavra '.repeat(300) });
+  const r = pt.descrever('Bash', { command: 'ls', description: 'palavra '.repeat(300) });
   assert.ok(Array.from(r).length <= 700, String(Array.from(r).length));
   assert.ok(r.endsWith('…'));
+});
+
+test('T4. detalhar (T52): o comando (Bash e run_in_terminal) ou o JSON da entrada (caso geral, fora o {}); nas outras, vazio; mascarado, espacos colapsados e cortado em 700', () => {
+  assert.equal(pt.detalhar('Bash', { command: 'ls -la', description: 'Lista' }), 'ls -la');
+  assert.equal(pt.detalhar('Bash', { description: 'Lista' }), '');
+  assert.equal(pt.detalhar('Bash', {}), '');
+  assert.equal(pt.detalhar('mcp__terminal__run_in_terminal', { command: 'npm test' }), 'npm test');
+  assert.equal(pt.detalhar('mcp__terminal__run_in_terminal', {}), '');
+  assert.equal(pt.detalhar('mcp__pipedrive__update_deal', { id: 1 }), '{"id":1}');
+  assert.equal(pt.detalhar('mcp__pipedrive__update_deal', {}), '');
+  assert.equal(pt.detalhar('Glob', null), '');
+  const ciclo = {};
+  ciclo.eu = ciclo;
+  assert.equal(pt.detalhar('mcp__x__y', ciclo), '', 'erro no stringify = vazio');
+  assert.equal(pt.detalhar('Write', { file_path: '/a/b.txt', content: 'conteudo' }), '');
+  assert.equal(pt.detalhar('Edit', { file_path: '/a/b.txt', old_string: 'a', new_string: 'b' }), '');
+  assert.equal(pt.detalhar('NotebookEdit', { notebook_path: '/a/n.ipynb' }), '');
+  assert.equal(pt.detalhar('WebFetch', { url: 'https://exemplo.com' }), '');
+  assert.equal(pt.detalhar('mcp__ccd_session__start_session', { title: 'Demo' }), '');
+  assert.equal(pt.detalhar('mcp__Claude_Browser__preview_start', { name: 'web' }), '');
+  // mascarado
+  const longa = 'Q'.repeat(40);
+  assert.equal(pt.detalhar('Bash', { command: `echo ${longa} fim` }), 'echo *** fim');
+  assert.equal(pt.detalhar('Bash', { command: 'run --password abc123 x' }), 'run --password *** x');
+  assert.equal(pt.detalhar('mcp__x__y', { token: 'Bearer abc.def' }), '{"token":"Bearer ***');
+  // espacos colapsados e corte em 700
+  assert.equal(pt.detalhar('Bash', { command: 'ls   -la\n   /tmp' }), 'ls -la /tmp');
+  const r = pt.detalhar('Bash', { command: 'palavra '.repeat(300) });
+  assert.ok(Array.from(r).length <= 700 && Array.from(r).length > 600, String(Array.from(r).length));
+  assert.ok(r.endsWith('…'));
+});
+
+test('T5. detalhar (T52): 700 caracteres saem inteiros; 701 saem cortados com reticencias', () => {
+  // a fronteira do corte (MAX_DETALHE): palavras curtas com 1 espaco (o colapso nao muda nada e o mascarar nao pega)
+  const entrada = 'ab '.repeat(233) + 'a';
+  assert.equal(Array.from(entrada).length, 700);
+  assert.equal(pt.mascarar(entrada), entrada, 'o mascarar nao altera a entrada');
+  const inteira = pt.detalhar('Bash', { command: entrada });
+  assert.equal(inteira, entrada, '700 saem inteiros');
+  assert.ok(!inteira.includes('…'), 'sem reticencias');
+  // gemea: 1 caractere a mais
+  const gemea = `${entrada}b`;
+  assert.equal(Array.from(gemea).length, 701);
+  const cortada = pt.detalhar('Bash', { command: gemea });
+  assert.ok(cortada.endsWith('…'), cortada.slice(-20));
+  assert.ok(Array.from(cortada).length <= 700, String(Array.from(cortada).length));
+  assert.notEqual(cortada, gemea);
 });
 
 // ---------- repassar ----------
@@ -177,6 +233,26 @@ test('R1. sem modo rua: espera 45 s, pede (so permissao, validade do que sobra d
   assert.deepEqual(h.de('verificar'), [['verificar', COD]]);
   assert.equal(h.sinais.listenerCount('SIGTERM'), 0, 'solta os sinais no fim');
   assert.ok(!h.textoLog().includes('Demo do cartão'), 'o log nao leva o texto da acao');
+});
+
+test('R12. (T52) Bash: o pedir leva a frase no --acao e o comando no --detalhe, no fim; Write = os argumentos de antes, sem --detalhe; o log nao leva o comando nem a frase', async () => {
+  const CMD = 'rm -rf "C:/tmp/x"; ls -d C:/tmp/* | head -1';
+  const h = montar();
+  h.aoDormir = () => { if (h.pedir() && !h.lerEstado().okTg) h.toque({ acao: 'sim', updateId: 501 }); };
+  const r = await pt.repassar(h.entrada({ tool_name: 'Bash', tool_input: { command: CMD, description: 'Limpa a pasta temporária' } }), h.opcoes());
+  assert.equal(r.decisao, 'allow');
+  assert.deepEqual(h.pedir(), [
+    'pedir', '--tipo', 'permissao', '--validade-min', '9',
+    '--acao', 'A aba quer rodar um comando no terminal: Limpa a pasta temporária', '--detalhe', CMD,
+  ]);
+  assert.ok(!h.textoLog().includes('rm -rf'), 'o log nao leva o comando');
+  assert.ok(!h.textoLog().includes('Limpa a pasta'), 'o log nao leva a frase');
+
+  const w = montar();
+  w.aoDormir = () => { if (w.pedir() && !w.lerEstado().okTg) w.toque({ acao: 'sim', updateId: 501 }); };
+  const rw = await pt.repassar(w.entrada({ tool_name: 'Write', tool_input: { file_path: '/a/b.txt', content: 'conteudo' } }), w.opcoes());
+  assert.equal(rw.decisao, 'allow');
+  assert.deepEqual(w.pedir(), ['pedir', '--tipo', 'permissao', '--validade-min', '9', '--acao', 'A aba quer gravar o arquivo /a/b.txt']);
 });
 
 test('R2. modo rua ligado ou sessao escondida = direto, validade 10 min', async () => {

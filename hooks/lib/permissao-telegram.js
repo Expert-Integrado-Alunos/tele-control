@@ -23,8 +23,10 @@
  * = a tela respondeu. Na espera dos 45 s isso para tudo (nada vai pro Telegram); com o pedido no ar, cancela (na-tela) e a
  * mensagem some do chat. O sinal de encerramento continua valendo (o terminal e o VS Code podem encerrar o hook).
  *
- * O texto do pedido (o que a ferramenta quer fazer) sai mascarado: senha, chave e sequencia com cara de chave viram ***.
- * Log sem o texto da acao. Nunca lanca pra fora (falha = null).
+ * O texto do pedido sai em 2 partes (T52, PLANO-TELEGRAM.md): a frase (descrever, sem o comando nem o JSON: vai na
+ * mensagem com os botoes) e o detalhe tecnico (detalhar: o comando ou o JSON da entrada, so no bloco aberto pelo "Mais
+ * informações"). As 2 saem mascaradas: senha, chave e sequencia com cara de chave viram ***.
+ * Log sem o texto da acao e sem o detalhe. Nunca lanca pra fora (falha = null).
  */
 const fs = require('fs');
 const path = require('path');
@@ -45,6 +47,7 @@ const DE_NOVO_MS = 3000; // verificar pendente (Telegram ocupado): tenta de novo
 const PORTEIRO_FRESCO_MS = 60 * 1000; // o mesmo do ok-wpp: o Sim so vale com o porteiro vivo
 const FOLGA_RELOGIO_MS = 5 * 1000;
 const MAX_ACAO = 700;
+const MAX_DETALHE = 700; // T52: o detalhe tecnico (o comando ou o JSON da entrada)
 const ESPERA_OK_WPP_MS = 45 * 1000;
 const RE_SESSAO = /^[A-Za-z0-9_-]{1,100}$/;
 const RE_CODIGO = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/; // o ALFABETO do ok-wpp
@@ -144,29 +147,53 @@ function nomeLegivel(ferramenta) {
   return m ? `${m[2]} (${m[1]})` : ferramenta;
 }
 
-/** O texto do pedido no Telegram: o que a ferramenta quer fazer, mascarado e em ate 700 caracteres. */
+// T52: no lugar do comando, a frase diz onde ele esta (ou que nao veio)
+const ondeEsta = (i) => (texto(i.command) ? 'o comando está em Mais informações' : 'sem comando');
+
+/**
+ * O texto do pedido no Telegram: o que a ferramenta quer fazer, mascarado e em ate 700 caracteres. T52: sem o comando
+ * nem o JSON da entrada (eles vao no detalhar); continua devolvendo texto (o hook global carrega este arquivo).
+ */
 function descrever(ferramenta, input) {
   const i = ehObjeto(input) ? input : {};
   let frase;
   if (ferramenta === 'Bash') {
-    frase = `rodar no terminal: ${texto(i.command) || '(sem comando)'}${texto(i.description) ? ` (${texto(i.description)})` : ''}`;
+    frase = texto(i.description) ? `rodar um comando no terminal: ${texto(i.description)}` : `rodar um comando no terminal (${ondeEsta(i)})`;
   } else if (/__start_session$/.test(ferramenta)) {
     frase = `abrir uma sessão nova${texto(i.title) ? `: ${texto(i.title)}` : ''}`;
   } else if (/__preview_start$/.test(ferramenta)) {
     const alvo = texto(i.url) || texto(i.name);
     frase = `abrir o navegador do app${alvo ? ` em ${alvo}` : ''}`;
   } else if (/__run_in_terminal$/.test(ferramenta)) {
-    frase = `rodar no terminal do app: ${texto(i.command) || '(sem comando)'}`;
+    frase = `rodar um comando no terminal do app (${ondeEsta(i)})`;
   } else if (ferramenta === 'Write' || ferramenta === 'Edit' || ferramenta === 'NotebookEdit') {
     frase = `${ferramenta === 'Write' ? 'gravar' : 'editar'} o arquivo ${texto(i.file_path) || texto(i.notebook_path) || '(sem caminho)'}`;
   } else if (ferramenta === 'WebFetch') {
     frase = `abrir a página ${texto(i.url) || '(sem endereço)'}`;
   } else {
-    let resto = '';
-    try { resto = JSON.stringify(i); } catch (_) { resto = ''; }
-    frase = `usar ${nomeLegivel(String(ferramenta || '')) || 'uma ferramenta'}${resto && resto !== '{}' ? `: ${resto}` : ''}`;
+    frase = `usar ${nomeLegivel(String(ferramenta || '')) || 'uma ferramenta'}`;
   }
   return cortar(`A aba quer ${mascarar(frase)}`, MAX_ACAO);
+}
+
+/**
+ * T52: o detalhe tecnico do pedido (vai so no bloco aberto pelo "Mais informações"): o comando (Bash e
+ * *__run_in_terminal) ou o JSON da entrada (caso geral, quando nao e {}); nas outras ferramentas (e sem comando), ''.
+ * Mascarado, com os espacos colapsados e em ate 700 caracteres.
+ */
+function detalhar(ferramenta, input) {
+  const i = ehObjeto(input) ? input : {};
+  let bruto = '';
+  if (ferramenta === 'Bash' || /__run_in_terminal$/.test(ferramenta)) {
+    bruto = texto(i.command);
+  } else if (/__start_session$/.test(ferramenta) || /__preview_start$/.test(ferramenta)
+    || ferramenta === 'Write' || ferramenta === 'Edit' || ferramenta === 'NotebookEdit' || ferramenta === 'WebFetch') {
+    bruto = '';
+  } else {
+    try { bruto = JSON.stringify(i); } catch (_) { bruto = ''; }
+    if (bruto === '{}') bruto = '';
+  }
+  return bruto ? cortar(mascarar(bruto), MAX_DETALHE) : '';
 }
 
 // ---------- a tela respondeu? (o transcript da conversa) ----------
@@ -313,7 +340,8 @@ async function repassar(entrada, {
     const validadeMin = Math.min(VALIDADE_MAX_MIN, Math.floor(restante / 60000));
     if (validadeMin < 1) return null;
     const acao = descrever(entrada.tool_name, entrada.tool_input);
-    const r = await chamar(['pedir', '--tipo', 'permissao', '--validade-min', String(validadeMin), '--acao', acao]);
+    const detalhe = detalhar(entrada.tool_name, entrada.tool_input); // T52: o comando vai separado, so quando existe
+    const r = await chamar(['pedir', '--tipo', 'permissao', '--validade-min', String(validadeMin), '--acao', acao, ...(detalhe ? ['--detalhe', detalhe] : [])]);
     const codigo = r && r.json && r.json.status === 'pedido' && RE_CODIGO.test(String(r.json.codigo)) ? r.json.codigo : null;
     if (!codigo) {
       log(`${ferramenta} na aba ${curto}: o pedido nao saiu (${(r && r.json && r.json.motivo) || 'sem resposta do ok-wpp'})`);
@@ -395,4 +423,4 @@ async function repassar(entrada, {
   }
 }
 
-module.exports = { disponivel, repassar, descrever, mascarar, idDaChamada, respondidaNaTela, MOTIVO, ATRASO_MS, TETO_MS, FORA };
+module.exports = { disponivel, repassar, descrever, detalhar, mascarar, idDaChamada, respondidaNaTela, MOTIVO, ATRASO_MS, TETO_MS, FORA };

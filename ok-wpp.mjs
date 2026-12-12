@@ -39,7 +39,10 @@
 // dono responde na tela do computador antes, o hook cancela o pedido (cancelar, motivo na-tela) e a mensagem some do chat.
 // T49: o na-tela vale pra QUALQUER tipo (o OK que o dono digita no chat da aba vale igual ao botao: o pedir e o verificar pendente trazem o naTela).
 //
-// CLI: node ok-wpp.mjs pedir [--tipo <crm|mensagem|publicacao|disparo|pagamento|apagar|permissao|outro>] --acao "<texto>" [--destinatarios "A; B"] [--validade-min N]
+// T52: o pedido de permissao leva o comando separado da frase (--detalhe, so na permissao): vai so no bloco aberto do
+// Telegram ("Mais informações") e o hashAcao cobre ele quando existe (sem ele, o hash de antes).
+//
+// CLI: node ok-wpp.mjs pedir [--tipo <crm|mensagem|publicacao|disparo|pagamento|apagar|permissao|outro>] --acao "<texto>" [--destinatarios "A; B"] [--validade-min N] [--detalhe "<texto>"]
 //      node ok-wpp.mjs verificar <CODIGO>
 //      node ok-wpp.mjs cancelar <CODIGO> [--motivo <na-tela|sem-resposta>]   (na-tela: qualquer tipo; sem-resposta: so permissao)
 //      node ok-wpp.mjs listar
@@ -147,6 +150,7 @@ export const NA_TELA = (cod) => `O OK que o dono digitar direto no chat desta ab
 const PODA_MARKER_MS = 24 * 60 * 60 * 1000;
 const LEITURA = 50;
 const MAX_ACAO = 1500;
+const MAX_DETALHE = 1000; // T52: e a acao mais o detalhe em ate MAX_ACAO (nenhuma mensagem maior do que ja podia ser)
 const TAM_CODIGO = 6;
 const RE_CODIGO = new RegExp(`^[${ALFABETO}]{${TAM_CODIGO}}$`);
 const RE_ARQ_CODIGO = new RegExp(`^[${ALFABETO}]{${TAM_CODIGO}}\\.json$`);
@@ -166,7 +170,10 @@ const iso = (ms) => new Date(ms).toISOString();
 const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const curto = (sid) => String(sid || '-').slice(0, 8);
 // O hash amarra tipo + acao + destinatarios: editar o tipo (crm -> publicacao) ou a lista depois do OK = adulterado.
-const hashDoPedido = (tipo, acao, dest) => sha256(JSON.stringify([tipo, acao, dest ?? null]));
+// T52: com o detalhe, ele entra como 4o item; sem ele (undefined ou null), o hash de antes byte a byte.
+const hashDoPedido = (tipo, acao, dest, detalhe) => sha256(JSON.stringify(
+  detalhe == null ? [tipo, acao, dest ?? null] : [tipo, acao, dest ?? null, detalhe],
+));
 
 /** minusculas, sem acento, sem pontuacao, espacos colapsados, trim. */
 export function normalizarResposta(s) {
@@ -546,14 +553,14 @@ export function criarOkWpp({
 
   // ---------- pedir ----------
 
-  async function pedir({ tipo, acao, destinatarios, validadeMin } = {}) {
+  async function pedir({ tipo, acao, destinatarios, validadeMin, detalhe } = {}) {
     const sessionId = env.CLAUDE_CODE_SESSION_ID;
-    const r = await pedirSemLog({ sessionId, tipo, acao, destinatarios, validadeMin });
+    const r = await pedirSemLog({ sessionId, tipo, acao, destinatarios, validadeMin, detalhe });
     log(`pedir ${r.status}${r.codigo ? ` ${r.codigo}` : ''} sessao=${curto(sessionId)}${r.status === 'invalido' ? ` (${r.motivo})` : ''}`);
     return r;
   }
 
-  async function pedirSemLog({ sessionId, tipo, acao, destinatarios, validadeMin }) {
+  async function pedirSemLog({ sessionId, tipo, acao, destinatarios, validadeMin, detalhe }) {
     const ehPermissao = tipo === 'permissao'; // so pelo Telegram: nada le nem escreve no grupo
     if (ehPermissao && !tgOk) return invalido(SO_TELEGRAM);
     if (!wpp && !tgOk) return invalido(SEM_CANAL); // A2b: antes de tudo
@@ -568,6 +575,14 @@ export function criarOkWpp({
     const texto = typeof acao === 'string' ? acao.trim() : '';
     const tam = Array.from(texto).length;
     if (tam < 1 || tam > MAX_ACAO) return invalido(`acao tem que ter de 1 a ${MAX_ACAO} caracteres`);
+    // T52: o detalhe tecnico (vazio depois do trim = sem detalhe)
+    const det = typeof detalhe === 'string' ? detalhe.trim() : '';
+    if (det) {
+      if (!ehPermissao) return invalido('--detalhe so no pedido de permissao');
+      const tamDet = Array.from(det).length;
+      if (tamDet > MAX_DETALHE) return invalido(`detalhe tem que ter de 1 a ${MAX_DETALHE} caracteres`);
+      if (tam + tamDet > MAX_ACAO) return invalido(`acao e detalhe juntos passam de ${MAX_ACAO} caracteres`);
+    }
     let validadeMs = VALIDADE_MS;
     if (validadeMin != null && validadeMin !== '') {
       const n = Number(validadeMin);
@@ -609,7 +624,8 @@ export function criarOkWpp({
       titulo, // o verificar remonta a mensagem com ele (F3.1)
       tipo,
       acao: texto,
-      hashAcao: hashDoPedido(tipo, texto, dest),
+      ...(det ? { detalhe: det } : {}), // T52: so quando veio
+      hashAcao: hashDoPedido(tipo, texto, dest, det || undefined),
       destinatarios: dest,
       libera,
       criadoEm: iso(criado),
@@ -674,7 +690,7 @@ export function criarOkWpp({
     const expira = msDe(p.expiraEm);
     if (!Number.isFinite(criado) || !Number.isFinite(expira)) return invalido('pedido ilegivel');
     if (agora() > expira) return invalido('expirou');
-    if (typeof p.acao !== 'string' || hashDoPedido(p.tipo, p.acao, p.destinatarios) !== p.hashAcao) return invalido('pedido adulterado');
+    if (typeof p.acao !== 'string' || hashDoPedido(p.tipo, p.acao, p.destinatarios, p.detalhe) !== p.hashAcao) return invalido('pedido adulterado');
     if (!TIPOS.has(p.tipo)) return invalido('pedido adulterado');
     // destinatarios so nos formatos que o pedir grava (null ou lista nao vazia de textos): [] daria o mesmo texto que null
     if (!destinatariosValidos(p.destinatarios)) return invalido('pedido adulterado');
@@ -1190,6 +1206,7 @@ async function main(args) {
   if (cmd === 'pedir') {
     r = await ok.pedir({
       tipo: opcao(args, 'tipo'), acao: opcao(args, 'acao'), destinatarios: opcao(args, 'destinatarios'), validadeMin: opcao(args, 'validade-min'),
+      detalhe: opcao(args, 'detalhe'),
     });
   } else if (cmd === 'verificar') {
     r = await ok.verificar(args[1]);
@@ -1206,7 +1223,7 @@ async function main(args) {
 }
 
 function invalidoUso() {
-  return { status: 'invalido', motivo: 'uso: ok-wpp.mjs pedir [--tipo <crm|mensagem|publicacao|disparo|pagamento|apagar|permissao|outro>] --acao "<texto>" [--destinatarios "A; B"] [--validade-min N] | verificar <CODIGO> | cancelar <CODIGO> [--motivo <na-tela|sem-resposta>] (na-tela: qualquer tipo; sem-resposta: so permissao) | listar' };
+  return { status: 'invalido', motivo: 'uso: ok-wpp.mjs pedir [--tipo <crm|mensagem|publicacao|disparo|pagamento|apagar|permissao|outro>] --acao "<texto>" [--destinatarios "A; B"] [--validade-min N] [--detalhe "<texto>"] | verificar <CODIGO> | cancelar <CODIGO> [--motivo <na-tela|sem-resposta>] (na-tela: qualquer tipo; sem-resposta: so permissao) | listar' };
 }
 
 function ehPrincipal() {
